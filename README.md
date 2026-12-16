@@ -1,0 +1,170 @@
+# sheen
+
+**Put a shine on raw data dumps.** `sheen` is a fast, single-binary CLI written in Rust. It turns messy
+data dumps (CSV, TSV, JSON, JSONL, PostgreSQL `COPY`, SQLite, gzipped or not, in any encoding) into
+clean Parquet, then lets you inspect and search them.
+
+It takes its feel from [nuclei](https://github.com/projectdiscovery/nuclei): one tool, many
+modules, pipe-friendly, quiet when asked, JSON when asked, fast by default. Unlike nuclei, there is
+no template language. Each module is plain Rust code behind a small trait.
+
+> Status: early design. The commands below are the target interface.
+
+```
+       __
+  ___ / /  ___ ___ ___
+ (_-</ _ \/ -_) -_) _ \
+/___/_//_/\__/\__/_//_/   v0.1.0
+
+[INF] Input: dump.csv (91.2 GiB)
+[INF] Encoding: cp1251 (confident), 3 invalid bytes at 0x1F2A0, 0x88123B0, 0x1A0000F1
+[INF] Format: csv, delimiter ';', header yes, 14 columns
+[INF] Writing dump.parquet (zstd)
+[####################] 412,883,120 rows  1.8 GB/s  00:51
+```
+
+## Why
+
+OSINT and data work means taking dumps you didn't make and getting answers from them fast. The
+dumps are huge (tens to hundreds of GB), often not valid UTF-8, sometimes on a network share,
+and they come in many formats. Scripted pipelines tend to break on the first bad byte, run out
+of memory, or spill to disk. `sheen` should never lose a row, never need the whole file in memory,
+and tell you exactly what it found.
+
+## Principles
+
+- **One binary, no runtime.** No Python, no JVM, no DuckDB install needed.
+- **Streaming everywhere.** Memory stays bounded by the batch size, whatever the input size.
+- **No row is lost.** Bytes that don't decode become U+FFFD; rows that don't parse go to a
+  `*.rejects` file with their line number. The run always ends with a summary.
+- **Detect first, then act.** Format, encoding, delimiter and header are sniffed from the content,
+  not only from the extension. You can always override them.
+- **Resumable.** Long conversions keep a `*.progress.json` sidecar. Run the same command again
+  and it continues where it stopped.
+- **Pipe-friendly, nuclei-style.** Inputs come from arguments, from `-l list.txt`, or from stdin.
+  `-silent` prints only results, `-j` prints JSON Lines, and `-stats` shows live progress.
+- **Modular without templates.** Sources, sinks and commands are Rust modules behind traits.
+  Adding a format means adding one file.
+- **Network paths are first-class.** UNC (`\\nas\share\x`), `//server/share/x`, `smb://` and
+  `file:///` paths are normalized.
+
+## Commands
+
+| Command          | What it does |
+|------------------|--------------|
+| `sheen analyze`  | Check files: encoding (BOM, invalid UTF-8 with byte offsets, code-page guess), format, CSV dialect. Prints the exact `sheen convert` command to run next. Parquet: schema from the footer only. SQLite: tables and declared types. |
+| `sheen convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite`. |
+| `sheen fix-utf8` | Stream a text file into a clean UTF-8 copy, transcoding from a detected or given code page (`--from cp1251`). |
+| `sheen schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. Has `--filter` and `-j`. |
+| `sheen head`     | First N rows of a Parquet file. |
+| `sheen search`   | Substring, `a\|b` OR, or `-re` regex search across many Parquet files, folders and globs. Supports `-c column`, `-i`, `-n limit`, and output to CSV, Parquet or JSONL. Runs in parallel over row groups. |
+| `sheen sheet`    | A ready-to-paste DuckDB SQL cheat sheet made for one specific Parquet file and its real column names, with sections like `like`, `regex` and `multi`. |
+| `sheen torrent`  | List the files inside `.torrent` files (v1 and v2) as CSV or JSONL, with info-hash and sizes. |
+| `sheen history`  | Past analyses, newest first. `@N` reopens one anywhere a path is expected: `sheen sheet @1`. |
+
+### Examples
+
+```sh
+# What is this file, and how do I get Parquet from it?
+sheen analyze dump.csv.gz
+
+# Convert with auto-detection (format, encoding, delimiter, header)
+sheen convert dump.csv.gz -o dump.parquet
+
+# Elasticsearch dump: keep only the nested _source, 10M rows per part file
+sheen convert es_dump.txt -o out.parquet --source-key _source --partition-rows 10000000
+
+# Folder of gzipped JSONL parts, new part every ~4 GB buffered in memory
+sheen convert ./gz/ -o out.parquet --glob '*.gz' --partition-mem 4G
+
+# PostgreSQL COPY text dump (\N nulls, backslash escapes) with column names
+sheen convert base.txt -f pgcopy --names id,phone,name,city -o base.parquet
+
+# SQLite: every table to its own Parquet file, or one query to one file
+sheen convert app.db -o out/
+sheen convert app.db -q "select * from users where city = 'Kyiv'" -o kyiv.parquet
+
+# Repair encoding first
+sheen fix-utf8 legacy.csv --from cp1251 -o legacy.utf8.csv
+
+# Search across a folder; quote the query because of the pipe
+sheen search ./parquet "@gmail.com|@ukr.net" -i -c email -n 1000 -o hits.csv
+
+# nuclei-style piping
+cat files.txt | sheen schema -silent -j | jq .columns
+find /data -name '*.parquet' | sheen search -silent "setti"
+
+# Cheat sheet for the file you just analyzed
+sheen sheet @1 alice bob -c name --copy
+```
+
+### Common flags
+
+| Flag | Meaning |
+|------|---------|
+| `-l, -list FILE` | Read input paths from a file, one per line. Stdin works the same way. |
+| `-o, -output PATH` | Output file or folder. |
+| `-j, -jsonl` | Machine-readable JSON Lines output. |
+| `-silent` | Results only, with no banner or log lines. |
+| `-v, -verbose` / `-debug` | More logging. |
+| `-stats` | Live progress: rows, bytes, speed, ETA. |
+| `-t, -threads N` | Worker threads (default: number of CPUs). |
+| `-compression` | Parquet codec: `zstd` (default), `snappy`, `lz4`, `gzip`, `none`. |
+| `-batch N` | Rows per batch and row group (default 100,000). |
+| `-resume` | Continue from the `*.progress.json` sidecar (on by default for partitioned output). |
+| `-force` | Overwrite existing outputs. |
+
+Settings can also live in `~/.config/sheen/config.yaml`. Command-line flags take precedence.
+
+## Architecture
+
+```
+            ┌──────────── sources ────────────┐       ┌──── sinks ────┐
+ path/list ─► detect ─► decode (encoding_rs) ─► parse ─► Arrow batches ─► parquet │ csv │ jsonl │ mongo
+ /stdin     │  (magic bytes, sniffing)        │ csv, jsonl, json,      │
+            │  gz / zst transparently          │ pgcopy, sqlite, torrent│
+            └──────────────────────────────────┘       └───────────────┘
+```
+
+- `Source` trait: `detect(&head) -> Confidence`, then `batches() -> impl Iterator<Item = RecordBatch>`.
+- `Sink` trait: `write(batch)`, `finish() -> Summary`.
+- Commands put sources and sinks together. A new format is one `Source` impl plus registration.
+- Schema handling: the schema is inferred from the first batch, and later batches are reconciled
+  to it (columns widened, missing columns filled with nulls). `--all-text` skips inference.
+
+### Planned stack
+
+`clap` (CLI) · `arrow` / `parquet` (arrow-rs) · `rayon` (parallelism) · `encoding_rs` + `chardetng`
+(encodings) · `csv` · `simd-json` / `serde_json` · `rusqlite` (bundled) · `flate2` / `zstd` ·
+`memchr` / `aho-corasick` / `regex` (search) · `indicatif` (progress) · `mongodb` (optional
+feature) · `arboard` (clipboard, optional).
+
+## Install
+
+```sh
+cargo install sheen-cli      # the binary is `sheen`
+```
+
+Prebuilt binaries for Windows, Linux and macOS will be on the Releases page.
+
+## Roadmap
+
+- [ ] `analyze`: encoding, format and dialect detection with offsets of bad bytes
+- [ ] `convert`: csv / tsv / jsonl / json / pgcopy / sqlite → Parquet, streaming and resumable
+- [ ] `fix-utf8`
+- [ ] `schema` and `head` (footer-only reader)
+- [ ] `search`: parallel, row-group pruning with Parquet statistics
+- [ ] `sheet`: DuckDB cheat sheets
+- [ ] `torrent`
+- [ ] `history` and `@N`
+- [ ] MongoDB sink (cargo feature `mongo`)
+- [ ] More sources: XLSX, MySQL dumps, `.sql` INSERT dumps
+
+## Contributing
+
+Issues and PRs are welcome. To add a format, implement `Source` in `src/sources/<name>.rs`, add
+a fixture under `tests/fixtures/`, and register it in `src/sources/mod.rs`.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
