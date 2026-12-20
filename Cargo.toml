@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/sheen-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# arrow / parquet 60 need 1.88; keep this in step with the arrow-rs we pin.
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+authors = ["Sergii Setti"]
+
+[workspace.dependencies]
+sheen-core = { path = "crates/sheen-core", version = "0.1.0" }
+sheen-formats = { path = "crates/sheen-formats", version = "0.1.0" }
+sheen-search = { path = "crates/sheen-search", version = "0.1.0" }
+sheen-torrent = { path = "crates/sheen-torrent", version = "0.1.0" }
+
+anyhow = "1.0.100"
+clap = { version = "4.6", features = ["derive", "wrap_help"] }
+thiserror = "2.0"
+
+# Tests
+assert_cmd = "2.2"
+predicates = "3.1"
+
+# Later milestones add their crates here when they first use them (see docs/PLAN.md §2).
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

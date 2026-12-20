@@ -1,0 +1,14 @@
+[package]
+name = "sheen-core"
+description = "Input layer of sheen: paths, expansion, decompression, encoding detection, Source/Sink traits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true
