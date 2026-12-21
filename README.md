@@ -120,28 +120,24 @@ Settings can also live in `~/.config/sheen/config.yaml`. Command-line flags take
 ## Architecture
 
 ```mermaid
-flowchart LR
-    input["paths, folders, globs<br/>-l list · stdin"] --> expand["expand<br/>(sheen-core)"]
+flowchart TB
+    input["paths · folders · globs · -l list · stdin"] --> expand["expand: walk folders, match globs, dedupe"]
+    expand --> sources
 
     subgraph sources["sources"]
         direction LR
         detect["detect<br/>magic bytes, sniffing"] --> decompress["decompress<br/>gz · zst · bz2 · xz"]
-        decompress --> decode["decode<br/>encoding_rs, BOM, UTF-16/32"]
+        decompress --> decode["decode<br/>BOM, UTF-16/32, code pages"]
         decode --> parse["parse<br/>csv · jsonl · json · pgcopy<br/>sqlite · torrent"]
     end
 
-    expand --> detect
-    parse --> batches(["Arrow RecordBatches"])
+    sources --> batches(["Arrow RecordBatches"])
+    batches --> sinks
 
     subgraph sinks["sinks"]
-        direction TB
-        parquet["parquet"]
-        csv["csv"]
-        jsonl["jsonl"]
-        mongo["mongo (feature)"]
+        direction LR
+        parquet["parquet"] ~~~ csv["csv"] ~~~ jsonl["jsonl"] ~~~ mongo["mongo (feature)"]
     end
-
-    batches --> parquet & csv & jsonl & mongo
 ```
 
 - `Source` trait: `detect(&head) -> Confidence`, then `batches() -> impl Iterator<Item = RecordBatch>`.
