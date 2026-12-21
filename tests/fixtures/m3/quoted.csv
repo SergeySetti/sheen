@@ -1,0 +1,95 @@
+id,name,note,score,active
+0,Шевченко,plain,,false
+1,Коваленко,plain,36.9,true
+2,Кравченко,"say ""hi""",25.7,true
+3,Шевченко,"with, comma",62.1,false
+4,Коваленко,,69.7,true
+5,Ткаченко,"two
+lines",65.3,true
+6,Бондаренко,,97.2,false
+7,Ткаченко,,,true
+8,Шевченко,,27.4,true
+9,Ткаченко,plain,37.2,false
+10,Ткаченко,"say ""hi""",92.9,true
+11,Кравченко,"two
+lines",91.3,true
+12,Коваленко,"with, comma",57.3,false
+13,Шевченко,"with, comma",23.6,true
+14,Бондаренко,"with, comma",,true
+15,Кравченко,"with, comma",13.9,false
+16,Кравченко,,36.8,true
+17,Ткаченко,,18.6,true
+18,Кравченко,"two
+lines",75.2,false
+19,Кравченко,"say ""hi""",80.8,true
+20,Ткаченко,"say ""hi""",37.0,true
+21,Ткаченко,"with, comma",,false
+22,Кравченко,"two
+lines",67.0,true
+23,Бондаренко,"with, comma",50.1,true
+24,Кравченко,"two
+lines",51.2,false
+25,Ткаченко,"say ""hi""",67.7,true
+26,Кравченко,"two
+lines",35.9,true
+27,Ткаченко,,74.1,false
+28,Олійник,"two
+lines",,true
+29,Бондаренко,"with, comma",96.3,true
+30,Кравченко,"with, comma",89.7,false
+31,Ткаченко,"say ""hi""",79.1,true
+32,Олійник,"say ""hi""",31.0,true
+33,Кравченко,,57.5,false
+34,Кравченко,,66.7,true
+35,Ткаченко,,,true
+36,Коваленко,"say ""hi""",74.8,false
+37,Бондаренко,"two
+lines",52.4,true
+38,Шевченко,,90.3,true
+999,extra,field,1.0,true,oops
+39,Шевченко,"say ""hi""",74.3,false
+40,Шевченко,"with, comma",76.2,true
+41,Олійник,plain,58.8,true
+42,Бондаренко,plain,,false
+43,Олійник,,23.2,true
+44,Кравченко,plain,77.2,true
+45,Бондаренко,"with, comma",87.4,false
+46,Коваленко,"with, comma",84.4,true
+47,Олійник,plain,43.3,true
+48,Бондаренко,plain,5.8,false
+49,Коваленко,"say ""hi""",,true
+50,Шевченко,"with, comma",68.8,true
+51,Шевченко,plain,11.7,false
+52,Олійник,plain,4.1,true
+53,Бондаренко,plain,38.2,true
+54,Коваленко,"with, comma",83.2,false
+55,Олійник,"with, comma",53.5,true
+56,Ткаченко,plain,,true
+57,Коваленко,,4.4,false
+58,Шевченко,"with, comma",99.4,true
+59,Кравченко,plain,35.2,true
+60,Бондаренко,plain,29.2,false
+61,Бондаренко,"two
+lines",3.1,true
+62,Кравченко,"two
+lines",56.4,true
+63,Бондаренко,plain,,false
+64,Кравченко,"two
+lines",88.3,true
+65,Коваленко,"with, comma",48.4,true
+66,Олійник,plain,67.6,false
+67,Шевченко,"say ""hi""",85.8,true
+68,Коваленко,plain,45.8,true
+69,Ткаченко,,59.8,false
+70,Кравченко,"two
+lines",,true
+71,Бондаренко,"say ""hi""",14.7,true
+72,Кравченко,"say ""hi""",26.8,false
+73,Шевченко,"two
+lines",66.8,true
+74,Коваленко,,98.2,true
+75,Шевченко,plain,25.9,false
+76,Коваленко,"with, comma",16.5,true
+77,Ткаченко,plain,,true
+78,Олійник,"with, comma",52.0,false
+79,Коваленко,plain,25.2,true

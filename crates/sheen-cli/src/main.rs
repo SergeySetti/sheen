@@ -2,6 +2,7 @@
 
 mod analyze;
 mod cli;
+mod convert;
 mod fix_utf8;
 mod head;
 mod inputs;
@@ -32,13 +33,12 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
     let g = &cli.global;
     match &cli.command {
         Command::Analyze(a) => analyze::run(a, g),
+        Command::Convert(a) => convert::run(a, g),
         Command::FixUtf8(a) => fix_utf8::run(a, g),
         Command::Head(a) => head::run(a, g),
         Command::Schema(a) => schema::run(a, g),
-        Command::Convert(_)
-        | Command::Search(_)
-        | Command::Sheet(_)
-        | Command::Torrent(_)
-        | Command::History(_) => Err(sheen_core::Error::NotImplemented(cli.command.name()).into()),
+        Command::Search(_) | Command::Sheet(_) | Command::Torrent(_) | Command::History(_) => {
+            Err(sheen_core::Error::NotImplemented(cli.command.name()).into())
+        }
     }
 }

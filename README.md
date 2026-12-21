@@ -54,7 +54,7 @@ and tell you exactly what it found.
 | `sheen`&nbsp;command | What it does |
 |:--|:--|
 | `analyze`  | Check files: encoding (BOM, invalid UTF-8 with byte offsets, code-page guess), format, CSV dialect. Prints the exact `sheen convert` command to run next. Parquet: schema from the footer only. SQLite: tables and declared types. |
-| `convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite`. |
+| `convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite`. Skips junk lines before the header, streams in bounded memory, writes `NAME.parquet.part` and renames it when done. Rows with the wrong field count (or a value that doesn't fit the column type) go to `NAME.parquet.rejects` with their line number; JSON values that don't fit go to an `_extra` column. |
 | `fix-utf8` | Stream a text file into a clean UTF-8 copy, transcoding from a detected or given code page (`--from cp1251`). |
 | `schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. SQLite: tables and declared types. Has `--filter` and `-j`. |
 | `head`     | First N rows of a Parquet file or SQLite table (`--table`), or first N lines of a text file in any encoding, compressed or not. |
@@ -164,7 +164,8 @@ Prebuilt binaries for Windows, Linux and macOS will be on the Releases page.
 ## Roadmap
 
 - [ ] `analyze`: encoding, format and dialect detection with offsets of bad bytes
-- [ ] `convert`: csv / tsv / jsonl / json / pgcopy / sqlite → Parquet, streaming and resumable
+- [x] `convert`: csv / tsv / jsonl / pgcopy → Parquet, streaming, with preamble and header detection
+- [ ] `convert`: json / sqlite sources, partitions, resume
 - [ ] `fix-utf8`
 - [ ] `schema` and `head` (footer-only reader)
 - [ ] `search`: parallel over row groups; statistics pruning for `--exact` / `--prefix`

@@ -4,6 +4,8 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 
@@ -75,9 +77,21 @@ impl std::fmt::Debug for Opened {
 
 /// Opens `path`; compressed files are decompressed on the fly.
 pub fn open(path: &Path) -> Result<Opened> {
+    open_counted(path, None)
+}
+
+/// Like [`open`], and adds every byte read from disk to `counter` (for progress on
+/// compressed inputs, where the decompressed size is unknown).
+pub fn open_counted(path: &Path, counter: Option<Arc<AtomicU64>>) -> Result<Opened> {
     let file = File::open(path).map_err(|e| Error::io(path, e))?;
     let size = file.metadata().map_err(|e| Error::io(path, e))?.len();
-    let mut buf = BufReader::with_capacity(1 << 20, file);
+    let mut buf = BufReader::with_capacity(
+        1 << 20,
+        Counting {
+            inner: file,
+            counter,
+        },
+    );
     let magic = buf.fill_buf().map_err(|e| Error::io(path, e))?;
     let compression = Compression::detect(magic);
     let reader: Box<dyn Read + Send> = match compression {
@@ -94,6 +108,21 @@ pub fn open(path: &Path) -> Result<Opened> {
         compression,
         size,
     })
+}
+
+struct Counting<R> {
+    inner: R,
+    counter: Option<Arc<AtomicU64>>,
+}
+
+impl<R: Read> Read for Counting<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if let Some(c) = &self.counter {
+            c.fetch_add(n as u64, Ordering::Relaxed);
+        }
+        Ok(n)
+    }
 }
 
 /// File name without a compression extension: `dump.csv.gz` → `dump.csv`.

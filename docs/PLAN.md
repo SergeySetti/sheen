@@ -357,6 +357,33 @@ Each milestone ends with green CI on all three OSes.
 * [x] sheen head - First N rows not only for Parquet, but also for text files (CSV, TSV, JSONL, JSON, pgcopy, SQLite).
 * [ ] Heuristics for workarounds if input containing comments in first N lines. Not a separate command, but a subroutine on header detection and automatic fix/inform. Usually it is a CSV file with a banner
 
+### 5.2 M3 notes
+
+Done when, as measured on 2026-12-21 (Windows, 24 threads, release build):
+
+- Parity: `crates/sheen-cli/tests/m3.rs` compares every value with `pgcopy_to_parquet.py`,
+  `jsonl_to_parquet.py` and DuckDB `read_csv` (the reader `parquet_guru.py` prints its
+  command for) on `tests/fixtures/m3` (`tests/gen/gen_m3.py`, `tests/gen/parity_m3.py`).
+- Every preamble fixture finds its header line (`manifest.json` says which).
+- 10 GB of CSV (gzipped, 87.3 M rows) converts in 41.5 s with a peak working set of 594 MiB;
+  2 GB peaks at 578 MiB. Memory follows the worker count, not the file size. The test is
+  `big_file_converts_in_bounded_memory` (ignored by default; the nightly workflow runs it).
+
+Choices made on the way:
+
+- CSV parsing is our own (`convert/csv.rs`), not `csv-core`, so the block cutter and the
+  parser share one quote state machine. Dialect detection counts fields per record, not per
+  line, so quoted line breaks don't hide the header.
+- Types for CSV come from the first `--infer-rows` rows (default: `--batch`): `Int64` (no
+  leading zeros, no `+`, so codes and phone numbers stay text), `Float64`, `Boolean`, else
+  `Utf8`. Empty fields are NULL, as in DuckDB. A later value that doesn't fit sends its row
+  to `.rejects`; `--all-text` keeps everything. `pgcopy` is always text.
+- JSON Lines: top-level keys are columns; nested objects and arrays are kept as JSON text
+  (`--flatten` comes with M4). `_extra` is always present and NULL unless a value didn't fit.
+  MongoDB Extended JSON wrappers are unwrapped as in the draft.
+- Several inputs with `-o FILE` go into one file if they share their columns; `-o DIR/`
+  writes one file per input.
+
 ## 6. Testing
 
 - **Fixtures:** small files for every format × encoding × line ending, plus broken ones (bad
