@@ -51,17 +51,17 @@ and tell you exactly what it found.
 
 ## Commands
 
-| Command          | What it does |
-|------------------|--------------|
-| `sheen analyze`  | Check files: encoding (BOM, invalid UTF-8 with byte offsets, code-page guess), format, CSV dialect. Prints the exact `sheen convert` command to run next. Parquet: schema from the footer only. SQLite: tables and declared types. |
-| `sheen convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite`. |
-| `sheen fix-utf8` | Stream a text file into a clean UTF-8 copy, transcoding from a detected or given code page (`--from cp1251`). |
-| `sheen schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. Has `--filter` and `-j`. |
-| `sheen head`     | First N rows of a Parquet file. |
-| `sheen search`   | Substring, `a\|b` OR, or `--regex` search across many Parquet files, folders and globs. Supports `-c column`, `-i`, `-n limit`, and output to CSV, Parquet or JSONL. Runs in parallel over row groups. |
-| `sheen sheet`    | A ready-to-paste DuckDB SQL cheat sheet made for one specific Parquet file and its real column names, with sections like `like`, `regex` and `multi`. |
-| `sheen torrent`  | List the files inside `.torrent` files (v1 and v2) as CSV or JSONL, with info-hash and sizes. |
-| `sheen history`  | Past analyses, newest first. `@N` reopens one anywhere a path is expected: `sheen sheet @1`. |
+| `sheen`&nbsp;command | What it does |
+|:--|:--|
+| `analyze`  | Check files: encoding (BOM, invalid UTF-8 with byte offsets, code-page guess), format, CSV dialect. Prints the exact `sheen convert` command to run next. Parquet: schema from the footer only. SQLite: tables and declared types. |
+| `convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite`. |
+| `fix-utf8` | Stream a text file into a clean UTF-8 copy, transcoding from a detected or given code page (`--from cp1251`). |
+| `schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. Has `--filter` and `-j`. |
+| `head`     | First N rows of a Parquet file, or first N lines of a text file in any encoding, compressed or not. |
+| `search`   | Substring, `a\|b` OR, or `--regex` search across many Parquet files, folders and globs. Supports `-c column`, `-i`, `-n limit`, and output to CSV, Parquet or JSONL. Runs in parallel over row groups. |
+| `sheet`    | A ready-to-paste DuckDB SQL cheat sheet made for one specific Parquet file and its real column names, with sections like `like`, `regex` and `multi`. |
+| `torrent`  | List the files inside `.torrent` files (v1 and v2) as CSV or JSONL, with info-hash and sizes. |
+| `history`  | Past analyses, newest first. `@N` reopens one anywhere a path is expected: `sheen sheet @1`. |
 
 ### Examples
 
