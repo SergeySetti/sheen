@@ -1,5 +1,5 @@
 //! JSON Lines: one object per line. Top-level keys become columns; nested objects and arrays
-//! are kept as their JSON text. Values that don't fit their column's type, and keys that the
+//! are kept as their JSON text, or with `--flatten` nested objects become `a.b.c` columns. Values that don't fit their column's type, and keys that the
 //! sample didn't have, go to the `_extra` column as one JSON object, so nothing is lost.
 
 use std::borrow::Cow;
@@ -92,10 +92,16 @@ fn classify(raw: &RawValue) -> JVal<'_> {
         Some(b't') => JVal::Bool(true),
         Some(b'f') => JVal::Bool(false),
         Some(b'"') => JVal::Str(serde_json::from_str(t).unwrap_or_default()),
-        Some(b'{') if t.starts_with("{\"$") => ext_json(t).unwrap_or(JVal::Nested(t)),
+        Some(b'{') if maybe_ext(t) => ext_json(t).unwrap_or(JVal::Nested(t)),
         Some(b'{' | b'[') => JVal::Nested(t),
         _ => JVal::Num(Cow::Borrowed(t), t.parse().ok()),
     }
+}
+
+/// An object whose first key starts with `$` (pretty-printed or not).
+fn maybe_ext(t: &str) -> bool {
+    t.strip_prefix('{')
+        .is_some_and(|r| r.trim_start().starts_with("\"$"))
 }
 
 /// MongoDB Extended JSON wrappers, as the `jsonl_to_parquet.py` draft unwraps them:
@@ -172,13 +178,19 @@ fn iso_millis(ms: i64) -> String {
     )
 }
 
+/// Which part of each record becomes the row, and how.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Shape {
+    /// Dotted path to the object to keep, e.g. `_source`.
+    pub(crate) source_key: Option<String>,
+    /// Nested objects become `parent.child` columns.
+    pub(crate) flatten: bool,
+}
+
 /// A line parsed to its members, or why it was rejected.
-fn members<'a>(
-    line: &'a str,
-    source_key: Option<&str>,
-) -> Result<Vec<(String, &'a RawValue)>, String> {
+fn members<'a>(line: &'a str, shape: &Shape) -> Result<Vec<(String, &'a RawValue)>, String> {
     let mut m: Members<'a> = serde_json::from_str(line).map_err(|e| e.to_string())?;
-    if let Some(path) = source_key {
+    if let Some(path) = shape.source_key.as_deref() {
         for key in path.split('.') {
             let raw =
                 m.0.iter()
@@ -189,7 +201,37 @@ fn members<'a>(
             m = serde_json::from_str(raw.get()).map_err(|_| format!("`{key}` is not an object"))?;
         }
     }
-    Ok(m.0)
+    if !shape.flatten {
+        return Ok(m.0);
+    }
+    let mut out = Vec::with_capacity(m.0.len());
+    flatten_into("", m.0, &mut out);
+    Ok(out)
+}
+
+/// Puts nested objects' members under `parent.child` names. Arrays, empty objects and
+/// MongoDB wrappers (`{"$oid": ...}`) stay one value.
+fn flatten_into<'a>(
+    prefix: &str,
+    members: Vec<(String, &'a RawValue)>,
+    out: &mut Vec<(String, &'a RawValue)>,
+) {
+    for (k, raw) in members {
+        let name = if prefix.is_empty() {
+            k
+        } else {
+            format!("{prefix}.{k}")
+        };
+        let t = raw.get();
+        let nested = t.starts_with('{') && !(maybe_ext(t) && ext_json(t).is_some());
+        match nested
+            .then(|| serde_json::from_str::<Members<'a>>(t).ok())
+            .flatten()
+        {
+            Some(inner) if !inner.0.is_empty() => flatten_into(&name, inner.0, out),
+            _ => out.push((name, raw)),
+        }
+    }
 }
 
 fn lines(text: &str) -> impl Iterator<Item = (u64, &str)> {
@@ -209,13 +251,13 @@ pub(crate) struct Sample {
 
 impl Sample {
     /// Notes the records of `text`, at most `limit`; returns how many it took.
-    pub(crate) fn add(&mut self, text: &str, source_key: Option<&str>, limit: usize) -> usize {
+    pub(crate) fn add(&mut self, text: &str, shape: &Shape, limit: usize) -> usize {
         let mut n = 0;
         for (_, line) in lines(text) {
             if n >= limit {
                 break;
             }
-            let Ok(m) = members(line, source_key) else {
+            let Ok(m) = members(line, shape) else {
                 continue;
             };
             n += 1;
@@ -266,16 +308,12 @@ impl Sample {
 pub(crate) struct Parser {
     pub(crate) types: Vec<ColType>,
     pub(crate) index: HashMap<String, usize>,
-    pub(crate) source_key: Option<String>,
+    pub(crate) shape: Shape,
     pub(crate) nulls: Vec<String>,
 }
 
 impl Parser {
-    pub(crate) fn new(
-        cols: &[(String, ColType)],
-        source_key: Option<String>,
-        nulls: Vec<String>,
-    ) -> Self {
+    pub(crate) fn new(cols: &[(String, ColType)], shape: Shape, nulls: Vec<String>) -> Self {
         let n = cols.len() - 1;
         Self {
             types: cols.iter().map(|c| c.1).collect(),
@@ -284,7 +322,7 @@ impl Parser {
                 .enumerate()
                 .map(|(i, c)| (c.0.clone(), i))
                 .collect(),
-            source_key,
+            shape,
             nulls,
         }
     }
@@ -294,13 +332,13 @@ impl Parser {
     pub(crate) fn parse(
         &self,
         text: &str,
-        row: &mut dyn FnMut(&[Cell<'_>]),
+        row: &mut dyn FnMut(u64, &[Cell<'_>]),
         reject: &mut dyn FnMut(u64, String, &str),
     ) -> u64 {
         let n = self.types.len() - 1;
         let mut extra_values = 0;
         for (k, line) in lines(text) {
-            let m = match members(line, self.source_key.as_deref()) {
+            let m = match members(line, &self.shape) {
                 Ok(m) => m,
                 Err(e) => {
                     reject(k, e, line);
@@ -343,7 +381,7 @@ impl Parser {
                 s.push('}');
                 cells[n] = Cell::Str(Cow::Owned(s));
             }
-            row(&cells);
+            row(k, &cells);
         }
         extra_values
     }
@@ -364,7 +402,7 @@ mod tests {
             "\n",
         );
         let mut s = Sample::default();
-        assert_eq!(s.add(text, None, 100), 3);
+        assert_eq!(s.add(text, &Shape::default(), 100), 3);
         let cols = s.columns(false);
         let names: Vec<_> = cols.iter().map(|c| (c.0.as_str(), c.1)).collect();
         assert_eq!(
@@ -378,7 +416,7 @@ mod tests {
                 ("_extra", ColType::Utf8),
             ]
         );
-        let p = Parser::new(&cols, None, vec!["NULL".into()]);
+        let p = Parser::new(&cols, Shape::default(), vec!["NULL".into()]);
         let later = concat!(
             r#"{"id": "x", "new": {"a": 1}, "tags": [1, 2]}"#,
             "\n",
@@ -389,7 +427,7 @@ mod tests {
         let mut rejects = Vec::new();
         let extra = p.parse(
             &format!("{text}{later}"),
-            &mut |c| rows.push(format!("{c:?}")),
+            &mut |_, c| rows.push(format!("{c:?}")),
             &mut |l, why, _| rejects.push((l, why)),
         );
         assert_eq!(rows.len(), 4);
@@ -405,15 +443,45 @@ mod tests {
         assert_eq!(rejects[0].0, 5);
     }
 
+    fn key(k: &str) -> Shape {
+        Shape {
+            source_key: Some(k.into()),
+            flatten: false,
+        }
+    }
+
     #[test]
     fn source_key() {
         let m = members(
             r#"{"_id": 1, "_source": {"a": {"b": 2}}}"#,
-            Some("_source.a"),
+            &key("_source.a"),
         )
         .unwrap();
         assert_eq!(m[0].0, "b");
-        assert!(members(r#"{"x": 1}"#, Some("_source")).is_err());
+        assert!(members(r#"{"x": 1}"#, &key("_source")).is_err());
+    }
+
+    #[test]
+    fn flatten() {
+        let shape = Shape {
+            source_key: Some("_source".into()),
+            flatten: true,
+        };
+        let line = r#"{"_source": {"id": 1, "user": {"name": "a", "geo": {"lat": 1.5}},
+            "tags": [{"x": 1}], "empty": {}, "oid": {"$oid": "ff"}}}"#;
+        let m = members(line, &shape).unwrap();
+        let got: Vec<(&str, &str)> = m.iter().map(|(k, v)| (k.as_str(), v.get())).collect();
+        assert_eq!(
+            got,
+            [
+                ("id", "1"),
+                ("user.name", "\"a\""),
+                ("user.geo.lat", "1.5"),
+                ("tags", r#"[{"x": 1}]"#),
+                ("empty", "{}"),
+                ("oid", r#"{"$oid": "ff"}"#),
+            ]
+        );
     }
 
     #[test]
@@ -429,5 +497,9 @@ mod tests {
         );
         assert!(matches!(ext_json(r#"{"$oid": "abc"}"#), Some(JVal::Str(s)) if s == "abc"));
         assert!(ext_json(r#"{"$a": 1, "$b": 2}"#).is_none());
+        assert!(matches!(
+            classify(serde_json::from_str::<&RawValue>("{\n  \"$oid\": \"ab\"\n}").unwrap()),
+            JVal::Str(s) if s == "ab"
+        ));
     }
 }

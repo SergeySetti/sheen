@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use arrow::array::{
-    ArrayRef, BooleanBuilder, Float64Builder, Int64Builder, RecordBatch, StringBuilder,
+    ArrayRef, BinaryBuilder, BooleanBuilder, Float64Builder, Int64Builder, RecordBatch,
+    StringBuilder,
 };
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 
@@ -14,6 +15,8 @@ pub(crate) enum ColType {
     Int64,
     Float64,
     Bool,
+    /// Bytes (SQLite blobs).
+    Binary,
 }
 
 impl ColType {
@@ -23,7 +26,31 @@ impl ColType {
             Self::Int64 => DataType::Int64,
             Self::Float64 => DataType::Float64,
             Self::Bool => DataType::Boolean,
+            Self::Binary => DataType::Binary,
         }
+    }
+
+    /// Name for the resume sidecar.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Utf8 => "utf8",
+            Self::Int64 => "int64",
+            Self::Float64 => "float64",
+            Self::Bool => "bool",
+            Self::Binary => "binary",
+        }
+    }
+
+    pub(crate) fn from_name(s: &str) -> Option<Self> {
+        [
+            Self::Utf8,
+            Self::Int64,
+            Self::Float64,
+            Self::Bool,
+            Self::Binary,
+        ]
+        .into_iter()
+        .find(|t| t.as_str() == s)
     }
 }
 
@@ -128,6 +155,7 @@ pub(crate) enum Cell<'a> {
     Int(i64),
     Float(f64),
     Bool(bool),
+    Bytes(&'a [u8]),
 }
 
 /// Converts a text value for a column of type `t`. `None`: it does not fit.
@@ -139,6 +167,7 @@ pub(crate) fn text_cell<'a>(t: ColType, v: std::borrow::Cow<'a, str>) -> Option<
             Cell::Float(parse_float(&v).or_else(|| parse_int(&v).map(|i| i as f64))?)
         }
         ColType::Bool => Cell::Bool(parse_bool(&v)?),
+        ColType::Binary => return None,
     })
 }
 
@@ -147,6 +176,7 @@ enum Builder {
     Int64(Int64Builder),
     Float64(Float64Builder),
     Bool(BooleanBuilder),
+    Binary(BinaryBuilder),
 }
 
 /// Builds one record batch, a row at a time.
@@ -165,6 +195,9 @@ impl Rows {
                 DataType::Int64 => Builder::Int64(Int64Builder::with_capacity(capacity)),
                 DataType::Float64 => Builder::Float64(Float64Builder::with_capacity(capacity)),
                 DataType::Boolean => Builder::Bool(BooleanBuilder::with_capacity(capacity)),
+                DataType::Binary => {
+                    Builder::Binary(BinaryBuilder::with_capacity(capacity, capacity * 16))
+                }
                 _ => Builder::Utf8(StringBuilder::with_capacity(capacity, capacity * 16)),
             })
             .collect();
@@ -188,10 +221,17 @@ impl Rows {
                 (Builder::Float64(b), Cell::Float(f)) => b.append_value(*f),
                 (Builder::Float64(b), Cell::Int(i)) => b.append_value(*i as f64),
                 (Builder::Bool(b), Cell::Bool(v)) => b.append_value(*v),
+                (Builder::Binary(b), Cell::Bytes(v)) => b.append_value(v),
+                (Builder::Binary(b), Cell::Str(s)) => b.append_value(s.as_bytes()),
                 (b, _) => b.append_null(),
             }
         }
         self.len += 1;
+    }
+
+    /// Rows pushed so far.
+    pub(crate) fn len(&self) -> usize {
+        self.len
     }
 
     pub(crate) fn finish(mut self) -> RecordBatch {
@@ -204,6 +244,7 @@ impl Rows {
                     Builder::Int64(b) => Arc::new(b.finish()),
                     Builder::Float64(b) => Arc::new(b.finish()),
                     Builder::Bool(b) => Arc::new(b.finish()),
+                    Builder::Binary(b) => Arc::new(b.finish()),
                 }
             })
             .collect();
@@ -220,6 +261,7 @@ impl Builder {
             Self::Int64(b) => b.append_null(),
             Self::Float64(b) => b.append_null(),
             Self::Bool(b) => b.append_null(),
+            Self::Binary(b) => b.append_null(),
         }
     }
 }

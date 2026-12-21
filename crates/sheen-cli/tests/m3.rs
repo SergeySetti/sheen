@@ -352,7 +352,7 @@ fn compressed_and_legacy_encoded_inputs() {
 }
 
 #[test]
-fn names_and_not_yet_implemented_flags() {
+fn names_and_resume_needs_partitions() {
     let d = tempfile::tempdir().unwrap();
     let out = d.path().join("n.parquet");
     let s = convert(
@@ -375,10 +375,12 @@ fn names_and_not_yet_implemented_flags() {
     sheen()
         .arg("convert")
         .arg(fixtures().join("typed.tsv"))
-        .args(["--partition-rows", "10"])
+        .arg("--resume")
         .assert()
         .failure()
-        .stderr(predicate::str::contains("not implemented yet"));
+        .stderr(predicate::str::contains(
+            "--resume continues a partitioned run",
+        ));
 }
 
 /// `docs/PLAN.md` M3: a 10 GB file converts in bounded memory. Slow, so not run by default:

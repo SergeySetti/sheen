@@ -1,0 +1,30 @@
+{"_index": "people", "_id": "0", "_source": {"id": 0, "name": "Олена", "address": {"city": "Одеса", "street": {"name": "street 0", "no": 0}}, "phones": ["+380674481771"], "rating": 0.69}}
+{"_index": "people", "_id": "1", "_source": {"id": 1, "name": "Наталія", "address": {"city": "Київ", "street": {"name": "street 1", "no": 1}}, "phones": ["+380675676160", "+380678435283"], "rating": 2.32}}
+{"_index": "people", "_id": "2", "_source": {"id": 2, "name": "Дмитро", "address": {"city": "Київ", "street": {"name": "street 2", "no": 2}}, "phones": ["+380675603992"], "rating": 2.77}}
+{"_index": "people", "_id": "3", "_source": {"id": 3, "name": "Дмитро", "address": {"city": "Київ", "street": {"name": "street 3", "no": 3}}, "phones": ["+380676358893", "+380672842298"], "rating": 3.52}}
+{"_index": "people", "_id": "4", "_source": {"id": 4, "name": "Олена", "address": {"city": "Харків", "street": {"name": "street 4", "no": 4}}, "phones": ["+380672636659"], "rating": 0.84}}
+{"_index": "people", "_id": "5", "_source": {"id": 5, "name": "Олександр", "address": {"city": "Київ", "street": {"name": "street 5", "no": 5}}, "phones": ["+380672221732", "+380678493785"], "rating": 4.36}}
+{"_index": "people", "_id": "6", "_source": {"id": 6, "name": "Дмитро", "address": {"city": "Київ", "street": {"name": "street 6", "no": 6}}, "phones": ["+380676436827"], "rating": 3.95}}
+{"_index": "people", "_id": "7", "_source": {"id": 7, "name": "Олександр", "address": {"city": "Одеса", "street": {"name": "street 7", "no": 7}}, "phones": ["+380673438660", "+380673763147"], "rating": 3.63}}
+{"_index": "people", "_id": "8", "_source": {"id": 8, "name": "Олена", "address": {"city": "Київ", "street": {"name": "street 8", "no": 8}}, "phones": ["+380674475046"], "rating": 4.56}}
+{"_index": "people", "_id": "9", "_source": {"id": 9, "name": "Олена", "address": {"city": "Одеса", "street": {"name": "street 9", "no": 9}}, "phones": ["+380675732099", "+380670724687"], "rating": 1.0}}
+{"_index": "people", "_id": "10", "_source": {"id": 10, "name": "Олександр", "address": {"city": "Харків", "street": {"name": "street 10", "no": 10}}, "phones": ["+380670919212"], "rating": 4.48}}
+{"_index": "people", "_id": "11", "_source": {"id": 11, "name": "Олена", "address": {"city": "Львів", "street": {"name": "street 11", "no": 11}}, "phones": ["+380670393982", "+380673971725"], "rating": 2.12}}
+{"_index": "people", "_id": "12", "_source": {"id": 12, "name": "Олександр", "address": {"city": "Київ", "street": {"name": "street 12", "no": 12}}, "phones": ["+380672033942"], "rating": 3.82}}
+{"_index": "people", "_id": "13", "_source": {"id": 13, "name": "Марія", "address": {"city": "Львів", "street": {"name": "street 13", "no": 13}}, "phones": ["+380675540116", "+380670138454"], "rating": 4.46}}
+{"_index": "people", "_id": "14", "_source": {"id": 14, "name": "Марія", "address": {"city": "Київ", "street": {"name": "street 14", "no": 14}}, "phones": ["+380678402086"], "rating": 0.42}}
+{"_index": "people", "_id": "15", "_source": {"id": 15, "name": "Олена", "address": {"city": "Львів", "street": {"name": "street 15", "no": 15}}, "phones": ["+380677048233", "+380671154611"], "rating": 1.99}}
+{"_index": "people", "_id": "16", "_source": {"id": 16, "name": "Наталія", "address": {"city": "Київ", "street": {"name": "street 16", "no": 16}}, "phones": ["+380679727432"], "rating": 0.73}}
+{"_index": "people", "_id": "17", "_source": {"id": 17, "name": "Дмитро", "address": {"city": "Київ", "street": {"name": "street 17", "no": 17}}, "phones": ["+380670908875", "+380674529756"], "rating": 2.78}}
+{"_index": "people", "_id": "18", "_source": {"id": 18, "name": "Дмитро", "address": {"city": "Львів", "street": {"name": "street 18", "no": 18}}, "phones": ["+380674501504"], "rating": 3.68}}
+{"_index": "people", "_id": "19", "_source": {"id": 19, "name": "Дмитро", "address": {"city": "Київ", "street": {"name": "street 19", "no": 19}}, "phones": ["+380672035673", "+380676750608"], "rating": 4.75}}
+{"_index": "people", "_id": "20", "_source": {"id": 20, "name": "Марія", "address": {"city": "Львів", "street": {"name": "street 20", "no": 20}}, "phones": ["+380678471007"], "rating": 0.22}}
+{"_index": "people", "_id": "21", "_source": {"id": 21, "name": "Іван", "address": {"city": "Київ", "street": {"name": "street 21", "no": 21}}, "phones": ["+380675825018", "+380671844921"], "rating": 4.32}}
+{"_index": "people", "_id": "22", "_source": {"id": 22, "name": "Дмитро", "address": {"city": "Одеса", "street": {"name": "street 22", "no": 22}}, "phones": ["+380677571557"], "rating": 1.05}}
+{"_index": "people", "_id": "23", "_source": {"id": 23, "name": "Марія", "address": {"city": "Київ", "street": {"name": "street 23", "no": 23}}, "phones": ["+380676357629", "+380675514874"], "rating": 0.0}}
+{"_index": "people", "_id": "24", "_source": {"id": 24, "name": "Олександр", "address": {"city": "Львів", "street": {"name": "street 24", "no": 24}}, "phones": ["+380673719607"], "rating": 2.22}}
+{"_index": "people", "_id": "25", "_source": {"id": 25, "name": "Іван", "address": {"city": "Київ", "street": {"name": "street 25", "no": 25}}, "phones": ["+380675153181", "+380674779609"], "rating": 0.52}}
+{"_index": "people", "_id": "26", "_source": {"id": 26, "name": "Олександр", "address": {"city": "Київ", "street": {"name": "street 26", "no": 26}}, "phones": ["+380676398525"], "rating": 3.9}}
+{"_index": "people", "_id": "27", "_source": {"id": 27, "name": "Олена", "address": {"city": "Харків", "street": {"name": "street 27", "no": 27}}, "phones": ["+380675806236", "+380674165125"], "rating": 2.83}}
+{"_index": "people", "_id": "28", "_source": {"id": 28, "name": "Олександр", "address": {"city": "Харків", "street": {"name": "street 28", "no": 28}}, "phones": ["+380673874753"], "rating": 0.48}}
+{"_index": "people", "_id": "29", "_source": {"id": 29, "name": "Олена", "address": {"city": "Одеса", "street": {"name": "street 29", "no": 29}}, "phones": ["+380679403020", "+380676196832"], "rating": 0.7}}

@@ -1,5 +1,9 @@
 //! The reader side of the pipeline: reads each input (decompressing it), decodes it to UTF-8,
 //! drops the preamble, and cuts the text into blocks that end on a record boundary.
+//!
+//! JSON (an array of records, or values one after another) is rewritten on the way into one
+//! record per line, so it is parsed as JSON Lines. Its "line" numbers are then record
+//! numbers; `Block::lines` keeps the line each record started on, for the rejects file.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -18,8 +22,12 @@ pub(crate) struct Block {
     pub(crate) seq: u64,
     /// Index of the input it came from.
     pub(crate) file: usize,
-    /// 1-based line number of its first line in that input.
+    /// 1-based line number of its first line in that input (record number for JSON).
     pub(crate) first_line: u64,
+    /// The line number just past the block: where reading resumes after it.
+    pub(crate) end: u64,
+    /// JSON: the line in the file each record started on.
+    pub(crate) lines: Option<Vec<u64>>,
     pub(crate) text: String,
 }
 
@@ -30,6 +38,8 @@ pub(crate) enum Cut {
     Lines,
     /// At a line feed outside a quoted field.
     Quoted { delimiter: u8, quote: u8 },
+    /// After a whole JSON value (rewritten to one per line).
+    Json,
 }
 
 #[derive(Debug, Default)]
@@ -57,6 +67,44 @@ pub(crate) fn read_all(
         let path = &input.path;
         let mut opened = compress::open_counted(path, Some(counter.clone()))?;
         let mut dec = Decoder::new(input.encoding);
+        if let Cut::Json = cut {
+            let mut split = JsonSplit::new(input.skip_lines);
+            let mut text = String::new();
+            let mut record = input.skip_lines + 1;
+            let mut eof = false;
+            while !eof {
+                let t = Instant::now();
+                let n = read_full(&mut opened.reader, &mut raw).map_err(|e| Error::io(path, e))?;
+                eof = n == 0;
+                dec.decode(&raw[..n], &mut text, eof);
+                split.feed(&text);
+                text.clear();
+                if eof {
+                    split.finish();
+                }
+                stats.secs += t.elapsed().as_secs_f64();
+                if split.complete_len() == 0 || !(eof || split.complete_len() >= block_size) {
+                    continue;
+                }
+                let (block_text, lines) = split.take();
+                let records = lines.len() as u64;
+                let block = Block {
+                    seq,
+                    file,
+                    first_line: record,
+                    end: record + records,
+                    lines: Some(lines),
+                    text: block_text,
+                };
+                seq += 1;
+                record += records;
+                if !send(block) {
+                    return Ok(stats);
+                }
+            }
+            stats.replacements += dec.replacements();
+            continue;
+        }
         let mut text = String::new();
         let mut skip = input.skip_lines;
         let mut line = input.skip_lines + 1;
@@ -66,17 +114,21 @@ pub(crate) fn read_all(
             let n = read_full(&mut opened.reader, &mut raw).map_err(|e| Error::io(path, e))?;
             eof = n == 0;
             dec.decode(&raw[..n], &mut text, eof);
-            while skip > 0 {
-                match memchr::memchr(b'\n', text.as_bytes()) {
-                    Some(i) => {
-                        text.drain(..=i);
-                        skip -= 1;
+            if skip > 0 {
+                // Drop whole lines: find the end of the last one to skip, then drain once.
+                let mut cut = None;
+                for i in memchr::memchr_iter(b'\n', text.as_bytes()) {
+                    cut = Some(i + 1);
+                    skip -= 1;
+                    if skip == 0 {
+                        break;
                     }
-                    None if eof => {
-                        text.clear();
-                        skip = 0;
-                    }
-                    None => break,
+                }
+                if eof && skip > 0 {
+                    text.clear();
+                    skip = 0;
+                } else if let Some(c) = cut {
+                    text.drain(..c);
                 }
             }
             if skip > 0 {
@@ -101,11 +153,16 @@ pub(crate) fn read_all(
             }
             let rest = text.split_off(end);
             let block_text = std::mem::replace(&mut text, rest);
-            let lines = memchr::memchr_iter(b'\n', block_text.as_bytes()).count() as u64;
+            let mut lines = memchr::memchr_iter(b'\n', block_text.as_bytes()).count() as u64;
+            if !block_text.ends_with('\n') {
+                lines += 1; // the last line has no line feed
+            }
             let block = Block {
                 seq,
                 file,
                 first_line: line,
+                end: line + lines,
+                lines: None,
                 text: block_text,
             };
             seq += 1;
@@ -119,11 +176,176 @@ pub(crate) fn read_all(
     Ok(stats)
 }
 
+/// Rewrites JSON text to one value per line: the elements of a top-level array, or the
+/// values of a file that holds several, one after another. Line breaks inside a value become
+/// spaces (outside strings they are only whitespace; inside, they are invalid anyway).
+#[derive(Debug)]
+pub(crate) struct JsonSplit {
+    in_array: bool,
+    in_record: bool,
+    scalar: bool,
+    in_str: bool,
+    esc: bool,
+    depth: u32,
+    /// Line of the file being read, 1-based.
+    line: u64,
+    out: String,
+    /// Bytes of `out` that hold whole records.
+    complete: usize,
+    /// Start line of each record in `out`.
+    lines: Vec<u64>,
+    /// Start of the record being read, in `out`.
+    start: usize,
+    /// Records still to drop (resume).
+    skip: u64,
+}
+
+impl JsonSplit {
+    pub(crate) fn new(skip: u64) -> Self {
+        Self {
+            in_array: false,
+            in_record: false,
+            scalar: false,
+            in_str: false,
+            esc: false,
+            depth: 0,
+            line: 1,
+            out: String::new(),
+            complete: 0,
+            lines: Vec::new(),
+            start: 0,
+            skip,
+        }
+    }
+
+    pub(crate) fn feed(&mut self, text: &str) {
+        let b = text.as_bytes();
+        let mut run = 0;
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i];
+            if !self.in_record {
+                match c {
+                    b'\n' => self.line += 1,
+                    b' ' | b'\t' | b'\r' | b',' => {}
+                    b'[' if !self.in_array => self.in_array = true,
+                    b']' if self.in_array => self.in_array = false,
+                    _ => {
+                        self.in_record = true;
+                        self.start = self.out.len();
+                        self.lines.push(self.line);
+                        run = i;
+                        match c {
+                            b'{' | b'[' => self.depth = 1,
+                            b'"' => {
+                                self.scalar = true;
+                                self.in_str = true;
+                            }
+                            _ => self.scalar = true,
+                        }
+                    }
+                }
+                i += 1;
+                continue;
+            }
+            if self.in_str {
+                if self.esc {
+                    self.esc = false;
+                } else if c == b'\\' {
+                    self.esc = true;
+                } else if c == b'"' {
+                    self.in_str = false;
+                } else if c == b'\n' || c == b'\r' {
+                    self.out.push_str(&text[run..i]);
+                    self.out.push(' ');
+                    run = i + 1;
+                    self.line += u64::from(c == b'\n');
+                }
+                i += 1;
+                continue;
+            }
+            if self.scalar {
+                if matches!(c, b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'[' | b'{') {
+                    self.out.push_str(&text[run..i]);
+                    self.end_record();
+                    continue; // `c` is read again, outside the record
+                }
+                if c == b'"' {
+                    self.in_str = true;
+                }
+                i += 1;
+                continue;
+            }
+            match c {
+                b'"' => self.in_str = true,
+                b'{' | b'[' => self.depth += 1,
+                b'}' | b']' => {
+                    self.depth -= 1;
+                    if self.depth == 0 {
+                        self.out.push_str(&text[run..=i]);
+                        self.end_record();
+                    }
+                }
+                b'\n' | b'\r' => {
+                    self.out.push_str(&text[run..i]);
+                    self.out.push(' ');
+                    run = i + 1;
+                    self.line += u64::from(c == b'\n');
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        if self.in_record {
+            self.out.push_str(&text[run..]);
+        }
+    }
+
+    /// At the end of the file: a value cut short is still a record (it will be rejected).
+    pub(crate) fn finish(&mut self) {
+        if self.in_record {
+            self.end_record();
+        }
+    }
+
+    fn end_record(&mut self) {
+        self.in_record = false;
+        self.scalar = false;
+        self.in_str = false;
+        self.esc = false;
+        self.depth = 0;
+        if self.skip > 0 {
+            self.skip -= 1;
+            self.out.truncate(self.start);
+            self.lines.pop();
+        } else {
+            self.out.push('\n');
+            self.complete = self.out.len();
+        }
+    }
+
+    pub(crate) fn complete_len(&self) -> usize {
+        self.complete
+    }
+
+    /// The whole records read so far, and their start lines.
+    pub(crate) fn take(&mut self) -> (String, Vec<u64>) {
+        let rest = self.out.split_off(self.complete);
+        let text = std::mem::replace(&mut self.out, rest);
+        let n = memchr::memchr_iter(b'\n', text.as_bytes()).count();
+        let later = self.lines.split_off(n);
+        let lines = std::mem::replace(&mut self.lines, later);
+        self.start -= self.complete.min(self.start);
+        self.complete = 0;
+        (text, lines)
+    }
+}
+
 /// The end (just past the line feed) of the last complete record in `text`, which starts on
 /// a record boundary.
 fn last_boundary(text: &[u8], cut: Cut) -> Option<usize> {
     let (delimiter, quote) = match cut {
-        Cut::Lines => return memchr::memrchr(b'\n', text).map(|i| i + 1),
+        Cut::Lines | Cut::Json => return memchr::memrchr(b'\n', text).map(|i| i + 1),
         Cut::Quoted { delimiter, quote } => (delimiter, quote),
     };
     #[derive(Clone, Copy, PartialEq)]
@@ -222,6 +444,55 @@ mod tests {
             let first: u64 = blk.text.split(',').next().unwrap().parse().unwrap();
             assert_eq!(blk.first_line, 4 + first * 2);
         }
+    }
+
+    fn json(text: &str, skip: u64, pieces: usize) -> (String, Vec<u64>) {
+        let mut s = JsonSplit::new(skip);
+        let chars: Vec<char> = text.chars().collect();
+        let size = chars.len().div_ceil(pieces).max(1);
+        let (mut out, mut lines) = (String::new(), Vec::new());
+        for c in chars.chunks(size) {
+            s.feed(&c.iter().collect::<String>());
+            let (t, l) = s.take();
+            out += &t;
+            lines.extend(l);
+        }
+        s.finish();
+        let (t, l) = s.take();
+        out += &t;
+        lines.extend(l);
+        (out, lines)
+    }
+
+    #[test]
+    fn json_records_one_per_line() {
+        let text = "[\n  {\"a\": 1,\n   \"b\": \"x]}\\\"\"},\n  {\"a\": [2, {\"c\": 3}]}, 7, \"s\" ,\n  null\n]\n";
+        let want = "{\"a\": 1,    \"b\": \"x]}\\\"\"}\n{\"a\": [2, {\"c\": 3}]}\n7\n\"s\"\nnull\n";
+        for pieces in [1, 3, 7, text.len()] {
+            let (out, lines) = json(text, 0, pieces);
+            assert_eq!(out, want, "{pieces} pieces");
+            assert_eq!(lines, [2, 4, 4, 4, 5]);
+        }
+        // Concatenated values, pretty-printed, and a resume that skips two records.
+        let text = "{\n \"a\": 1\n}\n{\"a\": 2}{\"a\": 3}\n\n{\"a\":\n4}";
+        assert_eq!(
+            json(text, 0, 4).0,
+            "{  \"a\": 1 }\n{\"a\": 2}\n{\"a\": 3}\n{\"a\": 4}\n"
+        );
+        let (out, lines) = json(text, 2, 5);
+        assert_eq!(out, "{\"a\": 3}\n{\"a\": 4}\n");
+        assert_eq!(lines, [4, 6]);
+        // Cut short: the last value is still handed on, to be rejected.
+        assert_eq!(json("[{\"a\": 1}, {\"a\"", 0, 2).0, "{\"a\": 1}\n{\"a\"\n");
+    }
+
+    #[test]
+    fn block_ends_count_an_unterminated_last_line() {
+        let b = blocks(b"a\nb\nc", 0, Cut::Lines, 1024);
+        assert_eq!(b.first().unwrap().first_line, 1);
+        assert_eq!(b.last().unwrap().end, 4);
+        let b = blocks(b"a\nb\n", 1, Cut::Lines, 1024);
+        assert_eq!((b[0].first_line, b[0].end), (2, 3));
     }
 
     #[test]

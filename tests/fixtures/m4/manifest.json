@@ -1,0 +1,51 @@
+{
+ "records.jsonl": {
+  "rows": 40,
+  "rejects": 1,
+  "args": []
+ },
+ "records.json": {
+  "rows": 40,
+  "rejects": 1,
+  "args": [],
+  "same_as": "records.jsonl",
+  "reject_line": 494
+ },
+ "concat.json": {
+  "rows": 40,
+  "rejects": 1,
+  "args": [],
+  "same_as": "records.jsonl"
+ },
+ "es.json": {
+  "rows": 30,
+  "rejects": 0,
+  "args": [
+   "--source-key",
+   "_source",
+   "--flatten"
+  ],
+  "parity": "normalize"
+ },
+ "es.jsonl": {
+  "rows": 30,
+  "rejects": 0,
+  "args": [
+   "--source-key",
+   "_source",
+   "--flatten"
+  ],
+  "parity": "normalize"
+ },
+ "people.db": {
+  "tables": {
+   "person": 60,
+   "phone": 60,
+   "odd/name": 2
+  },
+  "views": {
+   "adults": null
+  },
+  "parity": "sqlite"
+ }
+}

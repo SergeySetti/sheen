@@ -208,11 +208,11 @@ pub(crate) struct ConvertArgs {
     #[arg(long)]
     pub(crate) flatten: bool,
 
-    /// SQLite: convert only this table
+    /// SQLite: convert only this table or view (repeatable; default: every table)
     #[arg(long, value_name = "NAME", conflicts_with = "query")]
-    pub(crate) table: Option<String>,
+    pub(crate) table: Vec<String>,
 
-    /// SQLite: convert the result of this query
+    /// SQLite: convert the result of this SELECT (needs -o FILE.parquet)
     #[arg(short = 'q', long, value_name = "SQL")]
     pub(crate) query: Option<String>,
 
@@ -224,7 +224,7 @@ pub(crate) struct ConvertArgs {
     #[arg(long, value_name = "N")]
     pub(crate) partition_rows: Option<u64>,
 
-    /// Start a new part file when buffered batches reach this size, e.g. 4G
+    /// Start a new part file when its rows reach this size in memory (Arrow), e.g. 4G
     #[arg(long, value_name = "SIZE")]
     pub(crate) partition_mem: Option<String>,
 
@@ -236,7 +236,7 @@ pub(crate) struct ConvertArgs {
     #[arg(long, value_name = "N", default_value_t = 100_000)]
     pub(crate) batch: usize,
 
-    /// Continue from the *.progress.json sidecar
+    /// Continue an interrupted partitioned run from its NAME.parquet.progress.json
     #[arg(long)]
     pub(crate) resume: bool,
 
