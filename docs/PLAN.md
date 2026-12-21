@@ -347,6 +347,11 @@ Each milestone ends with green CI on all three OSes.
 | M8 | Extras | `mysql` source, Mongo sink, config file | — |
 | M9 | Release | `cargo-dist`, crates.io publish, Homebrew tap, README install section | Binaries for 5 targets on the Releases page |
 
+### 5.1 Between milestones additions
+
+* [ ] sheen head - First N rows not only for Parquet, but also for text files (CSV, TSV, JSONL, JSON, pgcopy, SQLite).
+* [ ] Heuristics for workarounds if input containing comments in first N lines. Not a separate command, but a subroutine on header detection and automatic fix/inform. Usually it is a CSV file with a banner
+
 ## 6. Testing
 
 - **Fixtures:** small files for every format × encoding × line ending, plus broken ones (bad
