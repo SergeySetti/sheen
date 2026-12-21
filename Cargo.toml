@@ -46,6 +46,10 @@ zstd = "0.14.5"
 # Convert pipeline (M3)
 crossbeam-channel = "0.5.15"
 
+# Search (M5)
+aho-corasick = "1.1.5"
+regex = "1.13.2"
+
 # Tests
 assert_cmd = "2.2"
 predicates = "3.1"

@@ -450,3 +450,50 @@ Choices made on the way:
 | Encoding guesses are wrong on short or mixed samples | Show the confidence; `--from` overrides; `analyze --full` scans all bytes |
 | Preamble heuristic picks the wrong line (e.g. a banner of 20+ lines with commas) | Run length and type profile, not one signal; `analyze` shows the guess and its reasons; `--skip-lines`/`--header-line` override; the printed command pins the guess |
 | No local macOS | CI on macOS runners for every PR; release builds made there too |
+
+### 5.4 M5 notes
+
+Done when, as measured on 2026-12-21: `sheen search` finds an address in a
+`list<struct<email, type>>` column of 20 M rows (20 DuckDB-written files) in 0.33 s, against
+0.81 s for the `linkedin.py` loop and 0.47 s for the same predicate in one DuckDB query; a
+substring takes 0.42 s against 0.86 s and 0.49 s. Details and other numbers are in
+[BENCHMARKS.md](BENCHMARKS.md) (`tests/gen/bench_m5.py`). Parity: `crates/sheen-cli/tests/m5.rs`
+compares the rows of 19 queries (substring, OR, `-i` with ASCII and Cyrillic, `--exact`,
+`--prefix`, `--regex`, nested lists, list<struct>, maps, a number column) with DuckDB on
+`tests/fixtures/m5` (`tests/gen/gen_m5.py`, `tests/gen/parity_m5.py`), on 1 and 5 threads,
+ordered and not.
+
+Choices made on the way:
+
+- A unit (file, row group) is read twice: first only the searched leaves (a Parquet leaf
+  projection, so `emails.email` doesn't read `emails.type`), then every column of just the
+  matching rows (a row selection). When the searched columns are all the columns, the first
+  read is filtered instead. A map is always read whole: the Parquet reader can't project one
+  of its leaves.
+- Substring search scans each array's whole value buffer once (Aho-Corasick, or a regex of
+  escaped terms for `-i` with non-ASCII terms) and maps matches to values through the
+  offsets; a match that runs across two values is checked against its first value alone.
+  `--regex` runs per value, so `^` and `$` anchor to the value. `--exact` and `--prefix`
+  compare per value.
+- `-i` is ASCII case folding for ASCII terms and Unicode simple case folding otherwise.
+  Statistics are in byte order, so pruning only works without `-i`.
+- Default columns: every text leaf, nested ones included (strings, large strings, string
+  views, dictionaries of strings). `-c NAME` takes the leaves at or below `NAME`; a number,
+  date or boolean column named with `-c` is searched as its text. A file without any of the
+  `-c` columns is skipped with a note, not an error; with none having them it is an error.
+- Pruning: a row group is skipped only if no searched leaf can hold a match: its min/max
+  (only with a type-defined unsigned column order and non-deprecated statistics) or, for
+  `--exact`, its bloom filter rules out every term. Columns searched as cast text never
+  prune.
+- Results are unordered by default (row groups as they finish; rows in order inside one).
+  `--ordered` delivers them in file and row order; workers then stay within
+  `2 × threads + 2` units of the next one to deliver, so waiting results stay bounded. `-n`
+  stops the workers once enough rows are delivered.
+- Every output has `_file` (as shown to the user) and `_row` (0-based, DuckDB's
+  `file_row_number`) first, then the union of the files' columns in order of first
+  appearance. CSV and the terminal table show nested values as JSON. Parquet keeps the
+  types and refuses files whose shared columns differ in type (the message says to use CSV
+  or JSON Lines). Output files are written as `.part` and renamed.
+- Files in folders that are not Parquet are skipped quietly (with a count); one named on
+  the command line is an error. Exit codes: 0 with matches, 3 with none, 1 if any file
+  failed.

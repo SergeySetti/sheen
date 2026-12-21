@@ -8,6 +8,7 @@ mod head;
 mod inputs;
 mod render;
 mod schema;
+mod search;
 mod text;
 mod ui;
 
@@ -37,7 +38,8 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
         Command::FixUtf8(a) => fix_utf8::run(a, g),
         Command::Head(a) => head::run(a, g),
         Command::Schema(a) => schema::run(a, g),
-        Command::Search(_) | Command::Sheet(_) | Command::Torrent(_) | Command::History(_) => {
+        Command::Search(a) => search::run(a, g),
+        Command::Sheet(_) | Command::Torrent(_) | Command::History(_) => {
             Err(sheen_core::Error::NotImplemented(cli.command.name()).into())
         }
     }

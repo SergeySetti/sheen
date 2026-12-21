@@ -8,7 +8,16 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+aho-corasick.workspace = true
+arrow.workspace = true
+crossbeam-channel.workspace = true
+parquet.workspace = true
+regex.workspace = true
 sheen-core.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
