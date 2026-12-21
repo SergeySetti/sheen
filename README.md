@@ -54,7 +54,7 @@ and tell you exactly what it found.
 | `sheen`&nbsp;command | What it does |
 |:--|:--|
 | `analyze`  | Check files: encoding (BOM, invalid UTF-8 with byte offsets, code-page guess), format, CSV dialect. Prints the exact `sheen convert` command to run next. Parquet: schema from the footer only. SQLite: tables and declared types. |
-| `convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite`. Skips junk lines before the header, streams in bounded memory, writes `NAME.parquet.part` and renames it when done. Rows with the wrong field count (or a value that doesn't fit the column type) go to `NAME.parquet.rejects` with their line number; JSON values that don't fit go to an `_extra` column. |
+| `convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite`. Skips junk lines before the header, streams in bounded memory, writes `NAME.parquet.part` and renames it when done. Rows with the wrong field count (or a value that doesn't fit the column type) go to `NAME.parquet.rejects` with their line number; JSON values that don't fit go to an `_extra` column. JSON arrays and concatenated objects too; `--flatten` turns nested objects into `a.b.c` columns. SQLite: every table (or `--table`, `-q`), typed by the values actually stored. `--partition-rows` / `--partition-mem` write `NAME_0.parquet`, `NAME_1.parquet`, …; after an interruption `--resume` continues and gives the same files as an uninterrupted run. |
 | `fix-utf8` | Stream a text file into a clean UTF-8 copy, transcoding from a detected or given code page (`--from cp1251`). |
 | `schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. SQLite: tables and declared types. Has `--filter` and `-j`. |
 | `head`     | First N rows of a Parquet file or SQLite table (`--table`), or first N lines of a text file in any encoding, compressed or not. |
@@ -75,13 +75,19 @@ sheen convert dump.csv.gz -o dump.parquet
 # Elasticsearch dump: keep only the nested _source, 10M rows per part file
 sheen convert es_dump.txt -o out.parquet --source-key _source --partition-rows 10000000
 
-# Folder of gzipped JSONL parts, new part every ~4 GB buffered in memory
+# Folder of gzipped JSONL parts, new part every ~4 GB of rows in memory
 sheen convert ./gz/ -o out.parquet --glob '*.gz' --partition-mem 4G
+# ...interrupted? Run the same command with --resume
+sheen convert ./gz/ -o out.parquet --glob '*.gz' --partition-mem 4G --resume
+
+# A JSON array of nested records, flattened to user.name, user.geo.city, ...
+sheen convert export.json -o export.parquet --flatten
 
 # PostgreSQL COPY text dump (\N nulls, backslash escapes) with column names
 sheen convert base.txt -f pgcopy --names id,phone,name,city -o base.parquet
 
 # SQLite: every table to its own Parquet file, or one query to one file
+sheen convert app.db --list-tables
 sheen convert app.db -o out/
 sheen convert app.db -q "select * from users where city = 'Kyiv'" -o kyiv.parquet
 
@@ -165,7 +171,7 @@ Prebuilt binaries for Windows, Linux and macOS will be on the Releases page.
 
 - [ ] `analyze`: encoding, format and dialect detection with offsets of bad bytes
 - [x] `convert`: csv / tsv / jsonl / pgcopy → Parquet, streaming, with preamble and header detection
-- [ ] `convert`: json / sqlite sources, partitions, resume
+- [x] `convert`: json / sqlite sources, `--flatten`, partitions, resume
 - [ ] `fix-utf8`
 - [ ] `schema` and `head` (footer-only reader)
 - [ ] `search`: parallel over row groups; statistics pruning for `--exact` / `--prefix`

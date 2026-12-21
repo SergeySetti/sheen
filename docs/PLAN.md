@@ -384,6 +384,44 @@ Choices made on the way:
 - Several inputs with `-o FILE` go into one file if they share their columns; `-o DIR/`
   writes one file per input.
 
+### 5.3 M4 notes
+
+Done when, as measured on 2026-12-21: `crates/sheen-cli/tests/m4.rs`
+(`kill_and_rerun_gives_identical_output`) stops runs of CSV (quoted line breaks, bad rows,
+a preamble), a flattened JSON array (parts by memory) and a SQLite table at several parts
+(an abort hook, `SHEEN_TEST_ABORT_AFTER_PARTS`, dies like a killed process in the middle of
+the next part), resumes them on another thread count, and compares every part and the
+rejects file byte for byte with an uninterrupted run. `real_kill_then_resume_...` does the
+same with a real kill, wherever it lands. Parity: JSON arrays, concatenated JSON and JSON
+Lines match `jsonl_to_parquet.py`; `--source-key _source --flatten` matches pandas
+`json_normalize`; SQLite matches `sqlite_to_parquet.py` (`tests/gen/gen_m4.py`,
+`tests/gen/parity_m4.py`).
+
+Choices made on the way:
+
+- The writer regroups rows so each row group is written as one batch of exactly `--batch`
+  rows (the last of a part may be smaller). Files then depend only on the rows, not on where
+  blocks were cut, which is what makes a resumed run byte-identical.
+- Parts: `--partition-rows N` cuts at exactly N rows; `--partition-mem SIZE` ends a part
+  after the row group that brings its Arrow size to SIZE. Names `NAME_0.parquet`, ...
+- The sidecar `NAME.parquet.progress.json` is written after each finished part: a hash of
+  the inputs (path, size, mtime) and of the options that change the output, the schema, the
+  next part, rows so far, the input and line (records for JSON and SQLite) to read from, and
+  how many bytes of the rejects file belong to the finished parts. `--resume` truncates the
+  rejects file to that, removes later parts and `.part` leftovers, reuses the schema, and
+  re-reads from that place. Resume re-reads and skips lines even for plain files rather than
+  seeking, since the decoded text and the bytes on disk don't line up for every encoding;
+  skipping runs at decode speed. Two partitioned runs can't share an output: `NAME.parquet.lock` (a file
+  lock, `std::fs::File::try_lock`). The summary counters for repeated headers and comment
+  lines may undercount after a resume (they are kept per block, not per line).
+- JSON: the reader rewrites a top-level array, or values written one after another, to one
+  record per line, and the JSON Lines parser does the rest. Rejects name the line the record
+  starts on. `--flatten` turns nested objects into `a.b.c` columns; arrays, empty objects and
+  MongoDB wrappers stay one value.
+- SQLite: one counting pass picks a type that fits every stored value, as the draft does
+  (`--all-text` skips it). Blobs are `Binary`; blobs in a text column that aren't UTF-8 are
+  `\x<hex>`. No `-o`: `<db>_parquet/<table>.parquet`. Views only with `--table`.
+
 ## 6. Testing
 
 - **Fixtures:** small files for every format × encoding × line ending, plus broken ones (bad

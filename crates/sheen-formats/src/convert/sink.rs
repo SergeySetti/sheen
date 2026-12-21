@@ -2,7 +2,7 @@
 //! file never carries the final name. Bad rows go to `NAME.parquet.rejects`.
 
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use arrow::array::RecordBatch;
@@ -88,6 +88,12 @@ impl ParquetSink {
         w.write(batch).map_err(|e| invalid(&self.part, e))
     }
 
+    /// Ends the current row group.
+    pub(crate) fn end_row_group(&mut self) -> Result<()> {
+        let w = self.writer.as_mut().expect("open until finish");
+        w.flush().map_err(|e| invalid(&self.part, e))
+    }
+
     /// Closes the file, syncs it and gives it its final name.
     pub(crate) fn finish(mut self) -> Result<()> {
         let w = self.writer.take().expect("open until finish");
@@ -119,6 +125,7 @@ pub(crate) struct Rejects {
     path: PathBuf,
     file: Option<BufWriter<File>>,
     pub(crate) count: u64,
+    bytes: u64,
 }
 
 impl Rejects {
@@ -127,7 +134,31 @@ impl Rejects {
             path,
             file: None,
             count: 0,
+            bytes: 0,
         }
+    }
+
+    /// Continues a rejects file: keeps its first `bytes` bytes (`count` rows) and drops what
+    /// an interrupted run wrote after its last checkpoint.
+    pub(crate) fn resume(path: PathBuf, count: u64, bytes: u64) -> Result<Self> {
+        if bytes == 0 {
+            if path.exists() {
+                std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
+            }
+            return Ok(Self::new(path));
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .map_err(|e| Error::io(&path, e))?;
+        f.set_len(bytes).map_err(|e| Error::io(&path, e))?;
+        f.seek(SeekFrom::End(0)).map_err(|e| Error::io(&path, e))?;
+        Ok(Self {
+            path,
+            file: Some(BufWriter::new(f)),
+            count,
+            bytes,
+        })
     }
 
     pub(crate) fn add(&mut self, line: &str, reason: &str, raw: &str) -> Result<()> {
@@ -137,15 +168,27 @@ impl Rejects {
         }
         let f = self.file.as_mut().expect("just made");
         let clean = |s: &str| s.replace('\r', "\\r").replace('\n', "\\n");
-        writeln!(
-            f,
-            "{line}\t{}\t{}",
+        let row = format!(
+            "{line}\t{}\t{}\n",
             clean(reason).replace('\t', " "),
             clean(raw)
-        )
-        .map_err(|e| Error::io(&self.path, e))?;
+        );
+        f.write_all(row.as_bytes())
+            .map_err(|e| Error::io(&self.path, e))?;
         self.count += 1;
+        self.bytes += row.len() as u64;
         Ok(())
+    }
+
+    /// Flushes to disk; returns the bytes written so far.
+    pub(crate) fn flush(&mut self) -> Result<u64> {
+        if let Some(f) = self.file.as_mut() {
+            f.flush().map_err(|e| Error::io(&self.path, e))?;
+            f.get_ref()
+                .sync_data()
+                .map_err(|e| Error::io(&self.path, e))?;
+        }
+        Ok(self.bytes)
     }
 
     /// Flushes; returns the file if any row went there.

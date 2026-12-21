@@ -15,7 +15,8 @@ use super::block::{self, Block, Cut, ReadStats};
 use super::columns::{self, Cell, ColType, Rows, Seen};
 use super::csv::{Counts, Delimited, Pgcopy};
 use super::jsonl;
-use super::sink::{self, ParquetSink, Rejects};
+use super::output::{Output, Reject};
+use super::resume;
 use super::{ConvertOptions, Layout, Progress, Summary, TextInput, Timings};
 
 /// The parser a worker runs on each block.
@@ -29,15 +30,22 @@ enum Parser {
 struct BlockOut {
     seq: u64,
     file: usize,
+    first: u64,
+    end: u64,
+    lines: Option<Vec<u64>>,
     batch: RecordBatch,
+    /// Resume key of each row (its line, or record for JSON).
+    keys: Vec<u64>,
+    /// Key, reason and raw text of each rejected record.
     rejects: Vec<(u64, String, String)>,
     counts: Counts,
     extra_values: u64,
     secs: f64,
 }
 
-/// Converts `inputs` (all shaped as `layout`) into one Parquet file at `output`.
-/// `progress` is called from this thread about four times a second.
+/// Converts `inputs` (all shaped as `layout`) into one Parquet file at `output`, or into
+/// parts `NAME_<n>.parquet` (`opts.partitions`). `progress` is called from this thread
+/// about four times a second.
 pub fn run(
     inputs: &[TextInput],
     layout: &Layout,
@@ -48,15 +56,25 @@ pub fn run(
     let started = Instant::now();
     let workers = opts.workers.max(1);
     let in_flight = 2 * workers + 2;
+    let many = inputs.len() > 1;
+    let names: Vec<String> = inputs.iter().map(|i| file_name(&i.path)).collect();
+    let start = resume::start(output, opts, &fingerprint(inputs, layout, opts))?;
+    let (base, inputs, fixed) = match &start.checkpoint {
+        Some(c) => {
+            let mut rest: Vec<TextInput> = inputs.get(c.file..).unwrap_or_default().to_vec();
+            if let Some(first) = rest.first_mut() {
+                first.skip_lines = c.at.saturating_sub(1).max(first.skip_lines);
+            }
+            (c.file, rest, Some(resume::columns(c, output)?))
+        }
+        None => (0, inputs.to_vec(), None),
+    };
+    let inputs = &inputs[..];
     let bytes_total: u64 = inputs
         .iter()
         .map(|i| std::fs::metadata(&i.path).map_or(0, |m| m.len()))
         .sum();
     let counter = Arc::new(AtomicU64::new(0));
-    let rejects_path = sink::rejects_path(output);
-    if rejects_path.exists() {
-        std::fs::remove_file(&rejects_path).map_err(|e| Error::io(&rejects_path, e))?;
-    }
 
     let cut = match layout {
         Layout::Delimited {
@@ -67,6 +85,7 @@ pub fn run(
             delimiter: *d,
             quote: *q,
         },
+        Layout::Json { .. } => Cut::Json,
         _ => Cut::Lines,
     };
 
@@ -90,19 +109,24 @@ pub fn run(
             })
         };
 
-        // Fix the column types from the first records.
+        // Fix the column types from the first records (or take them from the sidecar).
         let mut buffered: Vec<Block> = Vec::new();
-        let mut sample = Sample::new(layout, opts);
-        while sample.records < opts.infer_rows && buffered.len() < in_flight {
-            match block_rx.recv() {
-                Ok(b) => {
-                    sample.add(&b.text, opts.infer_rows);
-                    buffered.push(b);
+        let cols = match fixed {
+            Some(cols) => cols,
+            None => {
+                let mut sample = Sample::new(layout, opts);
+                while sample.records < opts.infer_rows && buffered.len() < in_flight {
+                    match block_rx.recv() {
+                        Ok(b) => {
+                            sample.add(&b.text, opts.infer_rows);
+                            buffered.push(b);
+                        }
+                        Err(_) => break,
+                    }
                 }
-                Err(_) => break,
+                sample.columns(opts.all_text)
             }
-        }
-        let cols = sample.columns(opts.all_text);
+        };
         let schema = columns::schema(&cols);
         let parser = Arc::new(make_parser(layout, &cols, opts));
 
@@ -110,12 +134,17 @@ pub fn run(
         if !opts.preamble.is_empty() {
             meta.push(("sheen.preamble".into(), opts.preamble.clone()));
         }
-        let mut sink = ParquetSink::create(
+        let resumed_rows = start.checkpoint.as_ref().map(|c| c.rows);
+        let mut out = Output::new(
             output,
             schema.clone(),
             opts.codec,
             opts.row_group_rows,
             meta,
+            Some(opts.partitions),
+            start.tracking(&cols, opts),
+            start.checkpoint.as_ref(),
+            start.lock,
         )?;
 
         let (pre_tx, pre_rx) = unbounded::<Block>();
@@ -139,40 +168,49 @@ pub fn run(
         drop((res_tx, block_rx, pre_rx));
 
         // Write blocks in order.
-        let many = inputs.len() > 1;
-        let mut rejects = Rejects::new(rejects_path.clone());
         let mut pending: BTreeMap<u64, BlockOut> = BTreeMap::new();
         let mut next = 0u64;
-        let mut rows = 0u64;
-        let (mut counts, mut extra_values) = (Counts::default(), 0u64);
         let (mut parse_secs, mut write_secs) = (0.0, 0.0);
         let mut last_tick = Instant::now();
         let mut write = || -> Result<()> {
             loop {
                 match res_rx.recv_timeout(Duration::from_millis(250)) {
-                    Ok(out) => {
-                        pending.insert(out.seq, out);
+                    Ok(o) => {
+                        pending.insert(o.seq, o);
                     }
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
-                while let Some(out) = pending.remove(&next) {
+                while let Some(o) = pending.remove(&next) {
                     let t = Instant::now();
-                    sink.write(&out.batch)?;
-                    for (line, reason, raw) in &out.rejects {
-                        let at = if many {
-                            format!("{}:{line}", file_name(&inputs[out.file].path))
-                        } else {
-                            line.to_string()
-                        };
-                        rejects.add(&at, reason, raw)?;
-                    }
+                    let file = base + o.file;
+                    let rejects: Vec<Reject> = o
+                        .rejects
+                        .into_iter()
+                        .map(|(key, reason, raw)| {
+                            let line = match &o.lines {
+                                Some(l) => l[(key - o.first) as usize],
+                                None => key,
+                            };
+                            let at = if many {
+                                format!("{}:{line}", names[file])
+                            } else {
+                                line.to_string()
+                            };
+                            Reject {
+                                key,
+                                at,
+                                reason,
+                                raw,
+                            }
+                        })
+                        .collect();
+                    out.push(file, &o.batch, &o.keys, o.end, &rejects)?;
+                    out.totals.repeated_headers += o.counts.repeated_headers;
+                    out.totals.comments += o.counts.comments;
+                    out.totals.extra_values += o.extra_values;
                     write_secs += t.elapsed().as_secs_f64();
-                    parse_secs += out.secs;
-                    rows += out.batch.num_rows() as u64;
-                    counts.repeated_headers += out.counts.repeated_headers;
-                    counts.comments += out.counts.comments;
-                    extra_values += out.extra_values;
+                    parse_secs += o.secs;
                     next += 1;
                     // The block is done: let the reader read another.
                     let _ = token_tx.send(());
@@ -182,8 +220,9 @@ pub fn run(
                     progress(Progress {
                         bytes_read: counter.load(Ordering::Relaxed),
                         bytes_total,
-                        rows,
-                        rejects: rejects.count,
+                        rows: out.rows,
+                        rows_total: None,
+                        rejects: out.rejects.count,
                     });
                 }
             }
@@ -202,18 +241,20 @@ pub fn run(
                 reason: "a parse worker stopped early".into(),
             });
         }
-        sink.finish()?;
-        let rejects_count = rejects.count;
-        let rejects_file = rejects.finish()?;
+        let (rows, rejects, totals) = (out.rows, out.rejects.count, out.totals);
+        let (files, rejects_file) = out.finish()?;
         let bytes_read = counter.load(Ordering::Relaxed);
         progress(Progress {
             bytes_read,
             bytes_total,
             rows,
-            rejects: rejects_count,
+            rows_total: None,
+            rejects,
         });
         Ok(Summary {
             output: output.to_path_buf(),
+            files,
+            resumed_rows,
             rejects_file,
             rows,
             columns: cols.len(),
@@ -222,10 +263,10 @@ pub fn run(
                 .iter()
                 .map(|f| (f.name().clone(), f.data_type().to_string()))
                 .collect(),
-            rejects: rejects_count,
-            repeated_headers: counts.repeated_headers,
-            comments: counts.comments,
-            extra_values,
+            rejects,
+            repeated_headers: totals.repeated_headers,
+            comments: totals.comments,
+            extra_values: totals.extra_values,
             replacements: read.replacements,
             forced_cuts: read.forced_cuts,
             bytes_read,
@@ -237,6 +278,38 @@ pub fn run(
             },
         })
     })
+}
+
+/// What decides the output: the inputs as they are on disk, and the options that change it.
+fn fingerprint(inputs: &[TextInput], layout: &Layout, opts: &ConvertOptions) -> String {
+    let files: Vec<String> = inputs
+        .iter()
+        .map(|i| {
+            let m = std::fs::metadata(&i.path).ok();
+            let modified = m
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs());
+            format!(
+                "{}|{}|{modified}|{}|{:?}",
+                i.path.display(),
+                m.map_or(0, |m| m.len()),
+                i.skip_lines,
+                i.encoding
+            )
+        })
+        .collect();
+    format!(
+        "{files:?}|{layout:?}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+        opts.row_group_rows,
+        opts.infer_rows,
+        opts.all_text,
+        opts.nulls,
+        opts.codec,
+        opts.partitions,
+        opts.preamble
+    )
 }
 
 fn next_block(pre: &Receiver<Block>, rest: &Receiver<Block>) -> Option<Block> {
@@ -271,7 +344,7 @@ impl<'l> Sample<'l> {
                 ..
             } => (names.len(), header.clone(), comment.clone()),
             Layout::Pgcopy { names } => (names.len(), None, None),
-            Layout::Jsonl { .. } => (0, None, None),
+            Layout::Jsonl { .. } | Layout::Json { .. } => (0, None, None),
         };
         Self {
             layout,
@@ -318,8 +391,19 @@ impl<'l> Sample<'l> {
                 }
                 .records(text, &mut note);
             }
-            Layout::Jsonl { source_key } => {
-                records = self.json.add(text, source_key.as_deref(), room);
+            Layout::Jsonl {
+                source_key,
+                flatten,
+            }
+            | Layout::Json {
+                source_key,
+                flatten,
+            } => {
+                let shape = jsonl::Shape {
+                    source_key: source_key.clone(),
+                    flatten: *flatten,
+                };
+                records = self.json.add(text, &shape, room);
             }
         }
         self.records += records;
@@ -328,7 +412,7 @@ impl<'l> Sample<'l> {
     fn columns(&self, all_text: bool) -> Vec<(String, ColType)> {
         let names = match self.layout {
             Layout::Delimited { names, .. } | Layout::Pgcopy { names } => names,
-            Layout::Jsonl { .. } => return self.json.columns(all_text),
+            Layout::Jsonl { .. } | Layout::Json { .. } => return self.json.columns(all_text),
         };
         names
             .iter()
@@ -372,9 +456,19 @@ fn make_parser(layout: &Layout, cols: &[(String, ColType)], opts: &ConvertOption
             },
             types,
         ),
-        Layout::Jsonl { source_key } => Parser::Jsonl(jsonl::Parser::new(
+        Layout::Jsonl {
+            source_key,
+            flatten,
+        }
+        | Layout::Json {
+            source_key,
+            flatten,
+        } => Parser::Jsonl(jsonl::Parser::new(
             cols,
-            source_key.clone(),
+            jsonl::Shape {
+                source_key: source_key.clone(),
+                flatten: *flatten,
+            },
             opts.nulls.clone(),
         )),
     }
@@ -386,19 +480,27 @@ fn parse_block(parser: &Parser, schema: &SchemaRef, b: Block) -> BlockOut {
     let mut rejects = Vec::new();
     let mut counts = Counts::default();
     let mut extra_values = 0;
+    let mut keys = Vec::new();
     let first = b.first_line;
     let names = schema.fields();
     match parser {
         Parser::Delimited(d, types) => d.records(&b.text, &mut counts, &mut |o, r, f| {
-            text_row(&mut rows, &mut rejects, names, types, first + o, r, f)
+            if text_row(&mut rows, &mut rejects, names, types, first + o, r, f) {
+                keys.push(first + o);
+            }
         }),
         Parser::Pgcopy(p, types) => p.records(&b.text, &mut |o, r, f| {
-            text_row(&mut rows, &mut rejects, names, types, first + o, r, f)
+            if text_row(&mut rows, &mut rejects, names, types, first + o, r, f) {
+                keys.push(first + o);
+            }
         }),
         Parser::Jsonl(p) => {
             extra_values = p.parse(
                 &b.text,
-                &mut |cells| rows.push(cells),
+                &mut |off, cells| {
+                    rows.push(cells);
+                    keys.push(first + off);
+                },
                 &mut |off, why, raw| rejects.push((first + off, why, raw.to_string())),
             );
         }
@@ -406,6 +508,10 @@ fn parse_block(parser: &Parser, schema: &SchemaRef, b: Block) -> BlockOut {
     BlockOut {
         seq: b.seq,
         file: b.file,
+        first,
+        end: b.end,
+        lines: b.lines,
+        keys,
         batch: rows.finish(),
         rejects,
         counts,
@@ -414,7 +520,7 @@ fn parse_block(parser: &Parser, schema: &SchemaRef, b: Block) -> BlockOut {
     }
 }
 
-/// Appends one record of delimited text, or rejects it.
+/// Appends one record of delimited text (true), or rejects it.
 #[allow(clippy::too_many_arguments)]
 fn text_row(
     rows: &mut Rows,
@@ -424,14 +530,14 @@ fn text_row(
     line: u64,
     raw: &str,
     fields: &[Option<std::borrow::Cow<'_, str>>],
-) {
+) -> bool {
     if fields.len() != types.len() {
         rejects.push((
             line,
             format!("{} fields, expected {}", fields.len(), types.len()),
             raw.to_string(),
         ));
-        return;
+        return false;
     }
     let mut cells: Vec<Cell<'_>> = Vec::with_capacity(types.len());
     for (i, (f, t)) in fields.iter().zip(types).enumerate() {
@@ -451,13 +557,14 @@ fn text_row(
                         ),
                         raw.to_string(),
                     ));
-                    return;
+                    return false;
                 }
             },
         };
         cells.push(c);
     }
     rows.push(&cells);
+    true
 }
 
 fn short(v: &str) -> String {
@@ -532,7 +639,7 @@ mod tests {
             (
                 s,
                 read(&out),
-                std::fs::read_to_string(sink::rejects_path(&out)).unwrap(),
+                std::fs::read_to_string(super::super::sink::rejects_path(&out)).unwrap(),
             )
         };
         let (a, ba, ra) = run_with("a.parquet", 1, 8 << 20);

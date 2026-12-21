@@ -1,4 +1,4 @@
-//! `sheen convert`: CSV, TSV, JSON Lines and PostgreSQL COPY text to Parquet.
+//! `sheen convert`: CSV, TSV, JSON, JSON Lines, PostgreSQL COPY text and SQLite to Parquet.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -9,7 +9,9 @@ use sheen_core::dialect::{self, Dialect};
 use sheen_core::encoding::{self, ScanOptions, TextScan};
 use sheen_core::fmt::{bytes, thousands};
 use sheen_core::sniff::{self, FileKind, TextFormat};
-use sheen_formats::convert::{self, Codec, ConvertOptions, Layout, Summary, TextInput};
+use sheen_formats::convert::{
+    self, Codec, ConvertOptions, Layout, Partitions, SqliteSource, Summary, TextInput,
+};
 
 use crate::cli::{Compression, ConvertArgs, Format, GlobalOpts};
 use crate::inputs;
@@ -25,28 +27,83 @@ struct Prepared {
 }
 
 pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<ExitCode> {
-    let later = [
-        (args.partition_rows.is_some(), "--partition-rows"),
-        (args.partition_mem.is_some(), "--partition-mem"),
-        (args.resume, "--resume"),
-        (args.flatten, "--flatten"),
-        (args.table.is_some(), "--table"),
-        (args.query.is_some(), "-q"),
-        (args.list_tables, "--list-tables"),
-    ];
-    if let Some((_, flag)) = later.iter().find(|(on, _)| *on) {
-        bail!("`convert {flag}` is not implemented yet (milestone M4)");
-    }
     let ui = Ui::new(global);
+    let parts = partitions(args)?;
+    if args.resume && parts.rows.is_none() && parts.mem.is_none() {
+        bail!(
+            "--resume continues a partitioned run: add the --partition-rows or --partition-mem \
+             it was started with (a single Parquet file can't be continued)"
+        );
+    }
     let inputs = inputs::collect(global, &args.inputs, args.glob.as_deref(), ui)?;
     let mut failed = inputs.failed;
     if inputs.files.is_empty() {
         bail!("no input files");
     }
+    let (mut dbs, mut texts) = (Vec::new(), Vec::new());
+    for f in inputs.files {
+        match text::probe(&f) {
+            Ok((FileKind::Sqlite, comp)) => match text::require_plain(&f, FileKind::Sqlite, comp) {
+                Ok(()) => dbs.push(f),
+                Err(e) => {
+                    ui.error(format!("{e:#}"));
+                    failed += 1;
+                }
+            },
+            Ok(_) => texts.push(f),
+            Err(e) => {
+                ui.error(format!("{}: {e:#}", show(&f)));
+                failed += 1;
+            }
+        }
+    }
+    if dbs.is_empty() && (!args.table.is_empty() || args.query.is_some() || args.list_tables) {
+        bail!("--table, -q and --list-tables are for SQLite databases, and no input is one");
+    }
+    if args.list_tables {
+        for db in &dbs {
+            list_tables(db, ui)?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !dbs.is_empty() && !texts.is_empty() && is_file_target(args.output.as_deref()) {
+        bail!(
+            "-o FILE takes one kind of input, but there are SQLite databases and text files; \
+             convert them separately, or give -o a folder"
+        );
+    }
 
     let mut rejects = 0;
-    for (files, out) in jobs(&inputs.files, args.output.as_deref())? {
-        match convert_one(&files, &out, args, global, ui) {
+    let mut work: Vec<Job> = Vec::new();
+    for db in &dbs {
+        match sqlite_jobs(db, args) {
+            Ok(j) => work.extend(j),
+            Err(e) => {
+                ui.error(format!("{e:#}"));
+                failed += 1;
+            }
+        }
+    }
+    if !texts.is_empty() {
+        for (files, out) in jobs(&texts, args.output.as_deref())? {
+            work.push(Job::Text(files, out));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    for j in &work {
+        if !seen.insert(j.output().to_path_buf()) {
+            bail!(
+                "two inputs would both be written to {}; give -o a folder per database",
+                show(j.output())
+            );
+        }
+    }
+    for j in work {
+        let r = match &j {
+            Job::Text(files, out) => convert_one(files, out, args, parts, global, ui),
+            Job::Sqlite(db, src, out) => convert_sqlite(db, src, out, args, parts, global, ui),
+        };
+        match r {
             Ok(s) => rejects += s.rejects,
             Err(e) => {
                 ui.error(format!("{e:#}"));
@@ -61,6 +118,300 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// One output to write.
+enum Job {
+    Text(Vec<PathBuf>, PathBuf),
+    Sqlite(PathBuf, SqliteSource, PathBuf),
+}
+
+impl Job {
+    fn output(&self) -> &Path {
+        match self {
+            Self::Text(_, o) | Self::Sqlite(_, _, o) => o,
+        }
+    }
+}
+
+/// `-o` names a file (not a folder).
+fn is_file_target(output: Option<&Path>) -> bool {
+    output.is_some_and(|o| {
+        let s = o.to_string_lossy();
+        !(o.is_dir() || s.ends_with('/') || s.ends_with('\\'))
+    })
+}
+
+/// `--partition-rows` and `--partition-mem`.
+fn partitions(args: &ConvertArgs) -> anyhow::Result<Partitions> {
+    if args.partition_rows == Some(0) {
+        bail!("--partition-rows: give a number of rows above 0");
+    }
+    let mem = match args.partition_mem.as_deref() {
+        None => None,
+        Some(s) => Some(parse_size(s).ok_or_else(|| {
+            anyhow::anyhow!("--partition-mem: a size such as 512M, 4G or 1.5G expected, got {s:?}")
+        })?),
+    };
+    Ok(Partitions {
+        rows: args.partition_rows,
+        mem,
+    })
+}
+
+/// `4G`, `512M`, `1.5GiB`, `100k`, `1000` (bytes; units are powers of 1024).
+fn parse_size(s: &str) -> Option<u64> {
+    let t = s.trim();
+    let split = t
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(t.len());
+    let (num, unit) = t.split_at(split);
+    let n: f64 = num.parse().ok()?;
+    let unit = unit.trim().to_ascii_lowercase();
+    let unit = unit
+        .strip_suffix("ib")
+        .or_else(|| unit.strip_suffix('b'))
+        .unwrap_or(&unit);
+    let mult: u64 = match unit {
+        "" => 1,
+        "k" => 1 << 10,
+        "m" => 1 << 20,
+        "g" => 1 << 30,
+        "t" => 1 << 40,
+        _ => return None,
+    };
+    let v = n * mult as f64;
+    (v >= 1.0 && v.is_finite()).then_some(v as u64)
+}
+
+/// Checks that `out` (or its parts) may be written, and says what a resume will do.
+fn check_target(out: &Path, args: &ConvertArgs, parts: Partitions, ui: Ui) -> anyhow::Result<()> {
+    let partitioned = parts.rows.is_some() || parts.mem.is_some();
+    if !partitioned {
+        if out.exists() && !args.force {
+            bail!("{} exists; add --force to overwrite it", show(out));
+        }
+        return Ok(());
+    }
+    let first = convert::part_name(out, 0);
+    let sidecar = convert::progress_path(out);
+    match (sidecar.exists(), args.resume) {
+        (true, true) => {
+            if let Some(c) = convert::load_checkpoint(out)? {
+                ui.info(format!(
+                    "{}: continuing an interrupted run: {} parts with {} rows are done",
+                    show(out),
+                    c.next_part,
+                    thousands(c.rows)
+                ));
+            }
+        }
+        (true, false) if !args.force => bail!(
+            "{} is left from an interrupted run; add --resume to continue it, or --force to \
+             start over",
+            show(&sidecar)
+        ),
+        (false, true) if first.exists() && !args.force => bail!(
+            "{} exists, and there is no {} to continue from (that run finished); add --force \
+             to convert again",
+            show(&first),
+            show(&sidecar)
+        ),
+        (false, true) => ui.info(format!(
+            "{}: nothing to resume; starting from the beginning",
+            show(out)
+        )),
+        _ if first.exists() && !args.force => {
+            bail!(
+                "{} exists; add --force to overwrite the parts",
+                show(&first)
+            )
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn options(
+    args: &ConvertArgs,
+    parts: Partitions,
+    global: &GlobalOpts,
+    all_text: bool,
+    preamble: String,
+) -> ConvertOptions {
+    let defaults = ConvertOptions::default();
+    ConvertOptions {
+        workers: global.threads.unwrap_or(defaults.workers).max(1),
+        row_group_rows: args.batch.max(1),
+        infer_rows: args.infer_rows.unwrap_or(args.batch).max(1),
+        all_text: args.all_text || all_text,
+        nulls: args.text.null.clone(),
+        codec: match args.compression {
+            Compression::Zstd => Codec::Zstd,
+            Compression::Snappy => Codec::Snappy,
+            Compression::Lz4 => Codec::Lz4,
+            Compression::Gzip => Codec::Gzip,
+            Compression::None => Codec::None,
+        },
+        preamble,
+        partitions: parts,
+        resume: args.resume,
+        // Test hook for the kill-and-resume tests: die like a killed process.
+        abort_after_parts: std::env::var("SHEEN_TEST_ABORT_AFTER_PARTS")
+            .ok()
+            .and_then(|v| v.parse().ok()),
+        ..defaults
+    }
+}
+
+fn show_progress(ui: Ui, p: convert::Progress) {
+    let pct = if p.bytes_total > 0 {
+        format!(
+            "{:3.0}% {} / {} · ",
+            p.bytes_read as f64 * 100.0 / p.bytes_total as f64,
+            bytes(p.bytes_read),
+            bytes(p.bytes_total)
+        )
+    } else {
+        String::new()
+    };
+    let rows = match p.rows_total {
+        Some(t) => format!("{} / {} rows", thousands(p.rows), thousands(t)),
+        None => format!("{} rows", thousands(p.rows)),
+    };
+    ui.progress(format!("{pct}{rows} · {} rejects", thousands(p.rejects)));
+}
+
+/// `--list-tables`: one line per table or view on stdout.
+fn list_tables(db: &Path, ui: Ui) -> anyhow::Result<()> {
+    let tables = convert::list_tables(db)?;
+    if ui.jsonl {
+        for t in &tables {
+            println!(
+                "{}",
+                serde_json::to_string(&json!({ "file": show(db), "table": t }))?
+            );
+        }
+        return Ok(());
+    }
+    if tables.is_empty() {
+        println!("{}: no tables", show(db));
+        return Ok(());
+    }
+    let w = tables
+        .iter()
+        .map(|t| t.name.chars().count())
+        .max()
+        .unwrap_or(0);
+    println!("{}", show(db));
+    for t in &tables {
+        println!(
+            "  {:<w$}  {:<5}  {:>14} rows  {:>4} columns",
+            t.name,
+            t.kind,
+            thousands(t.rows),
+            t.columns
+        );
+    }
+    Ok(())
+}
+
+/// Which tables of `db` go where. No `-o`: `<db>_parquet/<table>.parquet` next to the
+/// database, as the draft does; `-o FOLDER/`: `FOLDER/<table>.parquet`; `-o FILE`: one table
+/// or `-q`.
+fn sqlite_jobs(db: &Path, args: &ConvertArgs) -> anyhow::Result<Vec<Job>> {
+    let file_target = is_file_target(args.output.as_deref());
+    if let Some(q) = &args.query {
+        let Some(out) = args.output.as_ref().filter(|_| file_target) else {
+            bail!("{}: -q needs -o FILE.parquet", show(db));
+        };
+        return Ok(vec![Job::Sqlite(
+            db.to_path_buf(),
+            SqliteSource::Query(q.clone()),
+            out.clone(),
+        )]);
+    }
+    let tables = convert::tables_to_convert(db, &args.table)?;
+    if tables.is_empty() {
+        bail!("{}: the database has no tables", show(db));
+    }
+    let dir = match &args.output {
+        Some(o) if file_target => {
+            if tables.len() > 1 {
+                bail!(
+                    "{}: -o FILE takes one table, but there are {}; give --table NAME, or -o a \
+                     folder",
+                    show(db),
+                    tables.len()
+                );
+            }
+            return Ok(vec![Job::Sqlite(
+                db.to_path_buf(),
+                SqliteSource::Table(tables[0].clone()),
+                o.clone(),
+            )]);
+        }
+        Some(o) => o.clone(),
+        None => {
+            let stem = db
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            db.with_file_name(format!("{stem}_parquet"))
+        }
+    };
+    Ok(tables
+        .into_iter()
+        .map(|t| {
+            let out = dir.join(format!("{}.parquet", safe_file_name(&t)));
+            Job::Sqlite(db.to_path_buf(), SqliteSource::Table(t), out)
+        })
+        .collect())
+}
+
+/// A table name as a file name: characters Windows forbids become `_`.
+fn safe_file_name(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if "<>:\"/\\|?*".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let s = s.trim_matches([' ', '.']).to_string();
+    if s.is_empty() { "table".into() } else { s }
+}
+
+fn convert_sqlite(
+    db: &Path,
+    src: &SqliteSource,
+    out: &Path,
+    args: &ConvertArgs,
+    parts: Partitions,
+    global: &GlobalOpts,
+    ui: Ui,
+) -> anyhow::Result<Summary> {
+    if same_file(db, out) {
+        bail!("{}: the output would overwrite the input", show(out));
+    }
+    check_target(out, args, parts, ui)?;
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| show(dir))?;
+    }
+    let what = match src {
+        SqliteSource::Table(t) => format!("table {t}"),
+        SqliteSource::Query(_) => "query".to_string(),
+    };
+    ui.info(format!("{}: SQLite, {what}", show(db)));
+    let opts = options(args, parts, global, false, String::new());
+    let s = convert::run_sqlite(db, src, out, &opts, &mut |p| show_progress(ui, p));
+    ui.progress_done();
+    let s = s?;
+    report(&s, global, ui)?;
+    Ok(s)
 }
 
 /// Which inputs go to which output. `-o` a folder (existing, or ending in a slash): one file
@@ -98,6 +449,7 @@ fn convert_one(
     files: &[PathBuf],
     out: &Path,
     args: &ConvertArgs,
+    parts: Partitions,
     global: &GlobalOpts,
     ui: Ui,
 ) -> anyhow::Result<Summary> {
@@ -119,9 +471,7 @@ fn convert_one(
             );
         }
     }
-    if out.exists() && !args.force {
-        bail!("{} exists; add --force to overwrite it", show(out));
-    }
+    check_target(out, args, parts, ui)?;
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| show(dir))?;
     }
@@ -130,42 +480,10 @@ fn convert_one(
     }
 
     let is_pgcopy = matches!(first.layout, Layout::Pgcopy { .. });
-    let defaults = ConvertOptions::default();
-    let opts = ConvertOptions {
-        workers: global.threads.unwrap_or(defaults.workers).max(1),
-        row_group_rows: args.batch.max(1),
-        infer_rows: args.infer_rows.unwrap_or(args.batch).max(1),
-        all_text: args.all_text || is_pgcopy,
-        nulls: args.text.null.clone(),
-        codec: match args.compression {
-            Compression::Zstd => Codec::Zstd,
-            Compression::Snappy => Codec::Snappy,
-            Compression::Lz4 => Codec::Lz4,
-            Compression::Gzip => Codec::Gzip,
-            Compression::None => Codec::None,
-        },
-        preamble: first.preamble.clone(),
-        ..defaults
-    };
+    let opts = options(args, parts, global, is_pgcopy, first.preamble.clone());
     let inputs: Vec<TextInput> = prepared.iter().map(|p| p.input.clone()).collect();
     let layout = first.layout.clone();
-    let s = convert::run(&inputs, &layout, out, &opts, &mut |p| {
-        let pct = if p.bytes_total > 0 {
-            format!(
-                "{:3.0}% ",
-                p.bytes_read as f64 * 100.0 / p.bytes_total as f64
-            )
-        } else {
-            String::new()
-        };
-        ui.progress(format!(
-            "{pct}{} / {} · {} rows · {} rejects",
-            bytes(p.bytes_read),
-            bytes(p.bytes_total),
-            thousands(p.rows),
-            thousands(p.rejects)
-        ));
-    });
+    let s = convert::run(&inputs, &layout, out, &opts, &mut |p| show_progress(ui, p));
     ui.progress_done();
     let s = s?;
     report(&s, global, ui)?;
@@ -183,12 +501,30 @@ fn report(s: &Summary, global: &GlobalOpts, ui: Ui) -> anyhow::Result<()> {
         thousands(s.rows),
         s.columns
     );
+    if s.files.len() > 1 || s.files.first().is_some_and(|f| *f != s.output) {
+        let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
+        let (a, b) = (
+            s.files.first().and_then(name).unwrap_or_default(),
+            s.files.last().and_then(name).unwrap_or_default(),
+        );
+        line += &if s.files.len() == 1 {
+            format!(" in 1 part ({a})")
+        } else {
+            format!(" in {} parts ({a} … {b})", s.files.len())
+        };
+    }
     if s.rejects > 0 {
         let at = s.rejects_file.as_deref().map(show).unwrap_or_default();
         line += &format!(", {} rejected rows in {at}", thousands(s.rejects));
     }
     ui.info(line);
     let mut notes = Vec::new();
+    if let Some(r) = s.resumed_rows {
+        notes.push(format!(
+            "continued an interrupted run: {} rows were written before",
+            thousands(r)
+        ));
+    }
     if s.repeated_headers > 0 {
         notes.push(format!(
             "{} repeated header lines skipped",
@@ -241,9 +577,7 @@ fn prepare(path: &Path, args: &ConvertArgs) -> anyhow::Result<Prepared> {
         FileKind::Parquet => bail!("already a Parquet file"),
         FileKind::Sqlite => {
             text::require_plain(path, kind, comp)?;
-            return Err(
-                sheen_core::Error::NotImplemented("convert from SQLite (milestone M4)").into(),
-            );
+            bail!("a SQLite database");
         }
         FileKind::Text => {}
     }
@@ -275,19 +609,25 @@ fn prepare(path: &Path, args: &ConvertArgs) -> anyhow::Result<Prepared> {
         skip_lines,
     };
     match format {
-        TextFormat::Json => Err(sheen_core::Error::NotImplemented(
-            "convert -f json (a JSON array or concatenated objects; milestone M4)",
-        )
-        .into()),
+        TextFormat::Json => Ok(Prepared {
+            input: input(0),
+            layout: Layout::Json {
+                source_key: args.source_key.clone(),
+                flatten: args.flatten,
+            },
+            preamble: String::new(),
+            about: format!("JSON{}, {enc}", json_about(args)),
+        }),
         TextFormat::Jsonl => {
             let skip = args.text.skip_lines.unwrap_or(0);
             Ok(Prepared {
                 input: input(skip),
                 layout: Layout::Jsonl {
                     source_key: args.source_key.clone(),
+                    flatten: args.flatten,
                 },
                 preamble: preamble(&st, skip),
-                about: format!("JSON Lines, {enc}"),
+                about: format!("JSON Lines{}, {enc}", json_about(args)),
             })
         }
         TextFormat::Pgcopy => {
@@ -334,6 +674,17 @@ fn prepare(path: &Path, args: &ConvertArgs) -> anyhow::Result<Prepared> {
             })
         }
     }
+}
+
+fn json_about(args: &ConvertArgs) -> String {
+    let mut s = String::new();
+    if let Some(k) = &args.source_key {
+        s += &format!(" (records under `{k}`)");
+    }
+    if args.flatten {
+        s += ", nested objects flattened";
+    }
+    s
 }
 
 fn describe_csv(d: &Dialect, enc: &str) -> String {
@@ -410,7 +761,8 @@ fn same_shape(a: &Layout, b: &Layout) -> bool {
             },
         ) => d1 == d2 && n1 == n2,
         (Layout::Pgcopy { names: n1 }, Layout::Pgcopy { names: n2 }) => n1 == n2,
-        (Layout::Jsonl { .. }, Layout::Jsonl { .. }) => true,
+        (Layout::Jsonl { .. }, Layout::Jsonl { .. })
+        | (Layout::Json { .. }, Layout::Json { .. }) => true,
         _ => false,
     }
 }

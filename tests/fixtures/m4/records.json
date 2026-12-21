@@ -1,0 +1,988 @@
+[
+  {
+    "id": 500,
+    "name": "Марія 0",
+    "score": 0,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u0",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00000"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000000"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600000000000"
+      }
+    },
+    "note": null
+  },
+  {
+    "id": 501,
+    "name": "Олександр 1",
+    "score": 72.122,
+    "active": false,
+    "tags": [
+      "Харків"
+    ],
+    "user": {
+      "login": "u1",
+      "geo": {
+        "city": "Львів",
+        "zip": "00001"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000001"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600086400000"
+      }
+    },
+    "note": "say \"hi\" 1\nnext line"
+  },
+  {
+    "id": 502,
+    "name": "Олександр 2",
+    "score": 6.652,
+    "active": false,
+    "tags": [
+      "Харків",
+      "Одеса"
+    ],
+    "user": {
+      "login": "u2",
+      "geo": {
+        "city": "Київ",
+        "zip": "00002"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000002"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600172800000"
+      }
+    },
+    "note": "say \"hi\" 2\nnext line"
+  },
+  {
+    "id": 503,
+    "name": "Марія 3",
+    "score": 52.034,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u3",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00003"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000003"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600259200000"
+      }
+    },
+    "note": "say \"hi\" 3\nnext line"
+  },
+  {
+    "id": 504,
+    "name": "Іван 4",
+    "score": 77.975,
+    "active": false,
+    "tags": [
+      "Київ"
+    ],
+    "user": {
+      "login": "u4",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00004"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000004"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600345600000"
+      }
+    },
+    "note": null
+  },
+  {
+    "id": 505,
+    "name": "Марія 5",
+    "score": 5,
+    "active": false,
+    "tags": [
+      "Київ",
+      "Одеса"
+    ],
+    "user": {
+      "login": "u5",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00005"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000005"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600432000000"
+      }
+    },
+    "note": "say \"hi\" 5\nnext line"
+  },
+  {
+    "id": 506,
+    "name": "Марія 6",
+    "score": 16.482,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u6",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00006"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000006"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600518400000"
+      }
+    },
+    "note": "say \"hi\" 6\nnext line"
+  },
+  {
+    "id": 507,
+    "name": "Наталія 7",
+    "score": 86.732,
+    "active": false,
+    "tags": [
+      "Одеса"
+    ],
+    "user": {
+      "login": "u7",
+      "geo": {
+        "city": "Київ",
+        "zip": "00007"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000007"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600604800000"
+      }
+    },
+    "note": "say \"hi\" 7\nnext line"
+  },
+  {
+    "id": 508,
+    "name": "Дмитро 8",
+    "score": 33.74,
+    "active": false,
+    "tags": [
+      "Харків",
+      "Львів"
+    ],
+    "user": {
+      "login": "u8",
+      "geo": {
+        "city": "Львів",
+        "zip": "00008"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000008"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600691200000"
+      }
+    },
+    "note": null
+  },
+  {
+    "id": 509,
+    "name": "Марія 9",
+    "score": 47.359,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u9",
+      "geo": {
+        "city": "Київ",
+        "zip": "00009"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000009"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600777600000"
+      }
+    },
+    "note": "say \"hi\" 9\nnext line"
+  },
+  {
+    "id": 510,
+    "name": "Дмитро 10",
+    "score": 10,
+    "active": false,
+    "tags": [
+      "Одеса"
+    ],
+    "user": {
+      "login": "u10",
+      "geo": {
+        "city": "Київ",
+        "zip": "00010"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000000a"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600864000000"
+      }
+    },
+    "note": "say \"hi\" 10\nnext line"
+  },
+  {
+    "id": 511,
+    "name": "Іван 11",
+    "score": 57.237,
+    "active": false,
+    "tags": [
+      "Одеса",
+      "Львів"
+    ],
+    "user": {
+      "login": "u11",
+      "geo": {
+        "city": "Харків",
+        "zip": "00011"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000000b"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1600950400000"
+      }
+    },
+    "note": "say \"hi\" 11\nnext line"
+  },
+  {
+    "id": 512,
+    "name": "Олена 12",
+    "score": 59.891,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u12",
+      "geo": {
+        "city": "Харків",
+        "zip": "00012"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000000c"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601036800000"
+      }
+    },
+    "note": null
+  },
+  {
+    "id": 513,
+    "name": "Олена 13",
+    "score": 16.132,
+    "active": false,
+    "tags": [
+      "Одеса"
+    ],
+    "user": {
+      "login": "u13",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00013"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000000d"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601123200000"
+      }
+    },
+    "note": "say \"hi\" 13\nnext line"
+  },
+  {
+    "id": 514,
+    "name": "Олександр 14",
+    "score": 8.108,
+    "active": false,
+    "tags": [
+      "Харків",
+      "Одеса"
+    ],
+    "user": {
+      "login": "u14",
+      "geo": {
+        "city": "Харків",
+        "zip": "00014"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000000e"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601209600000"
+      }
+    },
+    "note": "say \"hi\" 14\nnext line"
+  },
+  {
+    "id": 515,
+    "name": "Наталія 15",
+    "score": 15,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u15",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00015"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000000f"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601296000000"
+      }
+    },
+    "note": "say \"hi\" 15\nnext line"
+  },
+  {
+    "id": 516,
+    "name": "Марія 16",
+    "score": 99.728,
+    "active": false,
+    "tags": [
+      "Львів"
+    ],
+    "user": {
+      "login": "u16",
+      "geo": {
+        "city": "Київ",
+        "zip": "00016"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000010"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601382400000"
+      }
+    },
+    "note": null
+  },
+  {
+    "id": 517,
+    "name": "Олена 17",
+    "score": 91.353,
+    "active": false,
+    "tags": [
+      "Харків",
+      "Одеса"
+    ],
+    "user": {
+      "login": "u17",
+      "geo": {
+        "city": "Львів",
+        "zip": "00017"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000011"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601468800000"
+      }
+    },
+    "note": "say \"hi\" 17\nnext line"
+  },
+  {
+    "id": 518,
+    "name": "Іван 18",
+    "score": 43.592,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u18",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00018"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000012"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601555200000"
+      }
+    },
+    "note": "say \"hi\" 18\nnext line"
+  },
+  {
+    "id": 519,
+    "name": "Наталія 19",
+    "score": 55.853,
+    "active": false,
+    "tags": [
+      "Одеса"
+    ],
+    "user": {
+      "login": "u19",
+      "geo": {
+        "city": "Київ",
+        "zip": "00019"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000013"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601641600000"
+      }
+    },
+    "note": "say \"hi\" 19\nnext line"
+  },
+  "just text",
+  {
+    "id": 520,
+    "name": "Олександр 20",
+    "score": 20,
+    "active": false,
+    "tags": [
+      "Львів",
+      "Одеса"
+    ],
+    "user": {
+      "login": "u20",
+      "geo": {
+        "city": "Львів",
+        "zip": "00020"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000014"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601728000000"
+      }
+    },
+    "note": null
+  },
+  {
+    "id": 521,
+    "name": "Олександр 21",
+    "score": 33.107,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u21",
+      "geo": {
+        "city": "Львів",
+        "zip": "00021"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000015"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601814400000"
+      }
+    },
+    "note": "say \"hi\" 21\nnext line"
+  },
+  {
+    "id": 522,
+    "name": "Іван 22",
+    "score": 45.902,
+    "active": false,
+    "tags": [
+      "Київ"
+    ],
+    "user": {
+      "login": "u22",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00022"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000016"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601900800000"
+      }
+    },
+    "note": "say \"hi\" 22\nnext line"
+  },
+  {
+    "id": 523,
+    "name": "Наталія 23",
+    "score": 8.261,
+    "active": false,
+    "tags": [
+      "Одеса",
+      "Одеса"
+    ],
+    "user": {
+      "login": "u23",
+      "geo": {
+        "city": "Київ",
+        "zip": "00023"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000017"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1601987200000"
+      }
+    },
+    "note": "say \"hi\" 23\nnext line"
+  },
+  {
+    "id": 524,
+    "name": "Іван 24",
+    "score": 28.9,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u24",
+      "geo": {
+        "city": "Львів",
+        "zip": "00024"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000018"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602073600000"
+      }
+    },
+    "note": null
+  },
+  {
+    "id": 525,
+    "name": "Наталія 25",
+    "score": 25,
+    "active": false,
+    "tags": [
+      "Харків"
+    ],
+    "user": {
+      "login": "u25",
+      "geo": {
+        "city": "Київ",
+        "zip": "00025"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000019"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602160000000"
+      }
+    },
+    "note": "say \"hi\" 25\nnext line"
+  },
+  {
+    "id": 526,
+    "name": "Іван 26",
+    "score": 61.773,
+    "active": false,
+    "tags": [
+      "Харків",
+      "Одеса"
+    ],
+    "user": {
+      "login": "u26",
+      "geo": {
+        "city": "Львів",
+        "zip": "00026"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000001a"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602246400000"
+      }
+    },
+    "note": "say \"hi\" 26\nnext line"
+  },
+  {
+    "id": 527,
+    "name": "Іван 27",
+    "score": 38.163,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u27",
+      "geo": {
+        "city": "Львів",
+        "zip": "00027"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000001b"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602332800000"
+      }
+    },
+    "note": "say \"hi\" 27\nnext line"
+  },
+  {
+    "id": 528,
+    "name": "Іван 28",
+    "score": 57.309,
+    "active": false,
+    "tags": [
+      "Одеса"
+    ],
+    "user": {
+      "login": "u28",
+      "geo": {
+        "city": "Київ",
+        "zip": "00028"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000001c"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602419200000"
+      }
+    },
+    "note": null
+  },
+  {
+    "id": 529,
+    "name": "Олена 29",
+    "score": 16.957,
+    "active": false,
+    "tags": [
+      "Одеса",
+      "Одеса"
+    ],
+    "user": {
+      "login": "u29",
+      "geo": {
+        "city": "Київ",
+        "zip": "00029"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000001d"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602505600000"
+      }
+    },
+    "note": "say \"hi\" 29\nnext line"
+  },
+  {
+    "id": 530,
+    "name": "Олена 30",
+    "score": 30,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u30",
+      "geo": {
+        "city": "Львів",
+        "zip": "00030"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000001e"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602592000000"
+      }
+    },
+    "note": "say \"hi\" 30\nnext line"
+  },
+  {
+    "id": 531,
+    "name": "Олена 31",
+    "score": 91.653,
+    "active": false,
+    "tags": [
+      "Київ"
+    ],
+    "user": {
+      "login": "u31",
+      "geo": {
+        "city": "Київ",
+        "zip": "00031"
+      }
+    },
+    "_id": {
+      "$oid": "00000000000000000000001f"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602678400000"
+      }
+    },
+    "note": "say \"hi\" 31\nnext line"
+  },
+  {
+    "id": 532,
+    "name": "Олександр 32",
+    "score": 5.527,
+    "active": false,
+    "tags": [
+      "Львів",
+      "Львів"
+    ],
+    "user": {
+      "login": "u32",
+      "geo": {
+        "city": "Київ",
+        "zip": "00032"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000020"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602764800000"
+      }
+    },
+    "note": null
+  },
+  {
+    "id": 533,
+    "name": "Дмитро 33",
+    "score": 49.067,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u33",
+      "geo": {
+        "city": "Львів",
+        "zip": "00033"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000021"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602851200000"
+      }
+    },
+    "note": "say \"hi\" 33\nnext line"
+  },
+  {
+    "id": 534,
+    "name": "Іван 34",
+    "score": 99.764,
+    "active": false,
+    "tags": [
+      "Київ"
+    ],
+    "user": {
+      "login": "u34",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00034"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000022"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1602937600000"
+      }
+    },
+    "note": "say \"hi\" 34\nnext line"
+  },
+  {
+    "id": 535,
+    "name": "Олена 35",
+    "score": 35,
+    "active": false,
+    "tags": [
+      "Львів",
+      "Харків"
+    ],
+    "user": {
+      "login": "u35",
+      "geo": {
+        "city": "Львів",
+        "zip": "00035"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000023"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1603024000000"
+      }
+    },
+    "note": "say \"hi\" 35\nnext line"
+  },
+  {
+    "id": 536,
+    "name": "Марія 36",
+    "score": 43.881,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u36",
+      "geo": {
+        "city": "Харків",
+        "zip": "00036"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000024"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1603110400000"
+      }
+    },
+    "note": null
+  },
+  {
+    "id": 537,
+    "name": "Олександр 37",
+    "score": 21.906,
+    "active": false,
+    "tags": [
+      "Харків"
+    ],
+    "user": {
+      "login": "u37",
+      "geo": {
+        "city": "Львів",
+        "zip": "00037"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000025"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1603196800000"
+      }
+    },
+    "note": "say \"hi\" 37\nnext line"
+  },
+  {
+    "id": 538,
+    "name": "Наталія 38",
+    "score": 88.93,
+    "active": false,
+    "tags": [
+      "Львів",
+      "Харків"
+    ],
+    "user": {
+      "login": "u38",
+      "geo": {
+        "city": "Львів",
+        "zip": "00038"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000026"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1603283200000"
+      }
+    },
+    "note": "say \"hi\" 38\nnext line"
+  },
+  {
+    "id": 539,
+    "name": "Олександр 39",
+    "score": 3.681,
+    "active": true,
+    "tags": [],
+    "user": {
+      "login": "u39",
+      "geo": {
+        "city": "Одеса",
+        "zip": "00039"
+      }
+    },
+    "_id": {
+      "$oid": "000000000000000000000027"
+    },
+    "seen": {
+      "$date": {
+        "$numberLong": "1603369600000"
+      }
+    },
+    "note": "say \"hi\" 39\nnext line"
+  }
+]

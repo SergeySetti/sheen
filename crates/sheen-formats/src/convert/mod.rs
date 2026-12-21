@@ -10,21 +10,30 @@
 //! Memory stays bounded: at most `2 × workers + 2` blocks exist at once (a token is taken
 //! before a block is read and given back once its batch is written), plus one row group in
 //! the writer.
+//!
+//! SQLite tables go through the same writer stage (`output.rs`), read on one thread.
+//! Partitioned runs write `NAME_<n>.parquet` and a resume sidecar after each part.
 
 mod block;
 mod columns;
 mod csv;
 mod jsonl;
+mod output;
 mod pipeline;
+mod resume;
 mod sink;
+mod sqlite;
 
 use std::path::PathBuf;
 
 use serde::Serialize;
 use sheen_core::encoding::TextEncoding;
 
+pub use output::part_name;
 pub use pipeline::run;
+pub use resume::{Checkpoint, load as load_checkpoint, progress_path};
 pub use sink::rejects_path;
+pub use sqlite::{SqliteSource, TableInfo, list_tables, run_sqlite, tables_to_convert};
 
 /// One text input file.
 #[derive(Debug, Clone)]
@@ -62,6 +71,15 @@ pub enum Layout {
     Jsonl {
         /// Dotted path to the object to keep, e.g. `_source`.
         source_key: Option<String>,
+        /// Nested objects become `parent.child` columns.
+        flatten: bool,
+    },
+    /// A JSON array of objects, or objects one after another (pretty-printed or not).
+    Json {
+        /// Dotted path to the object to keep, e.g. `_source`.
+        source_key: Option<String>,
+        /// Nested objects become `parent.child` columns.
+        flatten: bool,
     },
 }
 
@@ -72,8 +90,18 @@ impl Layout {
             Self::Delimited { .. } => "csv",
             Self::Pgcopy { .. } => "pgcopy",
             Self::Jsonl { .. } => "jsonl",
+            Self::Json { .. } => "json",
         }
     }
+}
+
+/// When to start a new part file. With neither set, one file is written.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Partitions {
+    /// Rows per part.
+    pub rows: Option<u64>,
+    /// Arrow (in-memory) bytes per part: a part ends after the row group that reaches it.
+    pub mem: Option<u64>,
 }
 
 /// Parquet codec.
@@ -110,6 +138,12 @@ pub struct ConvertOptions {
     pub codec: Codec,
     /// Lines of preamble, kept as `sheen.preamble` in the key-value metadata.
     pub preamble: String,
+    /// Part files instead of one file.
+    pub partitions: Partitions,
+    /// Continue an interrupted partitioned run from its sidecar.
+    pub resume: bool,
+    /// Test hook: abort the process during the part after this many parts are finished.
+    pub abort_after_parts: Option<usize>,
 }
 
 impl Default for ConvertOptions {
@@ -123,6 +157,9 @@ impl Default for ConvertOptions {
             nulls: Vec::new(),
             codec: Codec::Zstd,
             preamble: String::new(),
+            partitions: Partitions::default(),
+            resume: false,
+            abort_after_parts: None,
         }
     }
 }
@@ -136,6 +173,8 @@ pub struct Progress {
     pub bytes_total: u64,
     /// Rows written.
     pub rows: u64,
+    /// Rows in all, when known (SQLite).
+    pub rows_total: Option<u64>,
     /// Rows sent to the rejects file.
     pub rejects: u64,
 }
@@ -156,8 +195,12 @@ pub struct Timings {
 /// What a finished conversion did.
 #[derive(Debug, Clone, Serialize)]
 pub struct Summary {
-    /// The Parquet file written.
+    /// The output as given: the file, or the name the parts are numbered after.
     pub output: PathBuf,
+    /// The files written: the output, or its parts `NAME_0.parquet`, `NAME_1.parquet`, ...
+    pub files: Vec<PathBuf>,
+    /// Rows an earlier, interrupted run had written (they are counted in `rows`).
+    pub resumed_rows: Option<u64>,
     /// The rejects file, if any row went there.
     pub rejects_file: Option<PathBuf>,
     /// Rows written.
