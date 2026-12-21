@@ -95,7 +95,8 @@ free before the first publish.
 
 All permissive. Each crate is added to `[workspace.dependencies]`, at its latest version, by the
 milestone that first uses it (M0 added only `clap`, `anyhow`, `thiserror`, `assert_cmd`,
-`predicates`). MSRV is 1.88, set by arrow-rs 60; raise it together with arrow.
+`predicates`). MSRV is 1.89, set by `rusqlite` 0.44 (arrow-rs 60 needs 1.88); raise it
+together with those two.
 
 | Area | Crates | License |
 |---|---|---|
@@ -353,7 +354,7 @@ Each milestone ends with green CI on all three OSes.
 
 ### 5.1 Between milestones additions
 
-* [ ] sheen head - First N rows not only for Parquet, but also for text files (CSV, TSV, JSONL, JSON, pgcopy, SQLite).
+* [x] sheen head - First N rows not only for Parquet, but also for text files (CSV, TSV, JSONL, JSON, pgcopy, SQLite).
 * [ ] Heuristics for workarounds if input containing comments in first N lines. Not a separate command, but a subroutine on header detection and automatic fix/inform. Usually it is a CSV file with a banner
 
 ## 6. Testing

@@ -47,6 +47,15 @@ pub enum Error {
     #[error("unknown encoding `{0}` (examples: utf-8, utf-16le, cp1251, koi8-r, cp866)")]
     UnknownEncoding(String),
 
+    /// A file that is not what it should be (damaged, wrong format, ...).
+    #[error("{}: {reason}", .path.display())]
+    Invalid {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        reason: String,
+    },
+
     /// A bad glob pattern.
     #[error("bad glob `{pattern}`: {reason}")]
     Glob {

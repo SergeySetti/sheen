@@ -6,11 +6,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use serde::Serialize;
+use serde_json::json;
 use sheen_core::compress::Compression;
 use sheen_core::dialect::{self, Dialect};
 use sheen_core::encoding::{self, ScanOptions, TextEncoding, TextScan};
 use sheen_core::fmt::{bytes, thousands};
-use sheen_core::sniff::{self, TextFormat};
+use sheen_core::sniff::{self, FileKind, TextFormat};
+use sheen_formats::{parquet_info, sqlite_info};
 
 use crate::cli::{AnalyzeArgs, Format, GlobalOpts};
 use crate::inputs;
@@ -62,15 +64,15 @@ pub(crate) fn run(args: &AnalyzeArgs, global: &GlobalOpts) -> anyhow::Result<Exi
     let mut failed = inputs.failed;
     let mut shown = 0;
     for path in &inputs.files {
-        match analyze(path, args) {
-            Ok(r) => {
+        match analyze_any(path, args) {
+            Ok((human, value)) => {
                 if ui.jsonl {
-                    println!("{}", serde_json::to_string(&r)?);
+                    println!("{}", serde_json::to_string(&value)?);
                 } else {
                     if shown > 0 {
                         println!();
                     }
-                    print!("{}", render(&r));
+                    print!("{human}");
                 }
                 shown += 1;
             }
@@ -87,8 +89,178 @@ pub(crate) fn run(args: &AnalyzeArgs, global: &GlobalOpts) -> anyhow::Result<Exi
     })
 }
 
+/// The report for one file: text for people, and the same as JSON.
+fn analyze_any(path: &Path, args: &AnalyzeArgs) -> anyhow::Result<(String, serde_json::Value)> {
+    let (kind, comp) = text::probe(path)?;
+    text::require_plain(path, kind, comp)?;
+    match kind {
+        FileKind::Parquet => parquet(path),
+        FileKind::Sqlite => sqlite(path),
+        FileKind::Text => {
+            let r = analyze(path, args)?;
+            Ok((render(&r), serde_json::to_value(&r)?))
+        }
+    }
+}
+
+fn parquet(path: &Path) -> anyhow::Result<(String, serde_json::Value)> {
+    let info = parquet_info::read_footer(path)?;
+    let blobs: Vec<&str> = info
+        .columns
+        .iter()
+        .filter(|c| c.is_blob())
+        .map(|c| c.name.as_str())
+        .collect();
+    let mut notes = Vec::new();
+    if !blobs.is_empty() {
+        let mut list = blobs.iter().take(8).copied().collect::<Vec<_>>().join(", ");
+        if blobs.len() > 8 {
+            list += ", ...";
+        }
+        notes.push(format!(
+            "{} BLOB column{} raw bytes, maybe text in another encoding: {list}",
+            blobs.len(),
+            if blobs.len() == 1 { " holds" } else { "s hold" }
+        ));
+    }
+    let keys: Vec<&str> = info.key_value.iter().map(|(k, _)| k.as_str()).collect();
+    if !keys.is_empty() {
+        notes.push(format!("key-value metadata: {}", keys.join(", ")));
+    }
+    let p = quote(&show(path));
+    let commands = vec![format!("sheen head {p}"), format!("sheen sheet {p}")];
+
+    let mut s = String::new();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    writeln!(s, "{name}  (Parquet)").ok();
+    writeln!(s, "  path       {}", show(path)).ok();
+    writeln!(s, "  size       {}", bytes(info.size_bytes)).ok();
+    writeln!(
+        s,
+        "  rows       {} in {} row group{}",
+        thousands(info.num_rows.max(0) as u64),
+        info.row_groups,
+        if info.row_groups == 1 { "" } else { "s" }
+    )
+    .ok();
+    let codecs = if info.codecs.is_empty() {
+        "none".to_string()
+    } else {
+        info.codecs.join(", ")
+    };
+    writeln!(s, "  codec      {codecs}").ok();
+    if let Some(w) = &info.created_by {
+        writeln!(s, "  writer     {w}").ok();
+    }
+    writeln!(
+        s,
+        "  read       {} (the footer only)",
+        bytes(info.bytes_read)
+    )
+    .ok();
+    writeln!(s, "Columns ({})", info.columns.len()).ok();
+    let lines: Vec<(usize, &str, &str, bool)> = info
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (i + 1, c.name.as_str(), c.type_name.as_str(), c.nullable))
+        .collect();
+    s += &crate::schema::column_lines(&lines, "");
+    for n in &notes {
+        writeln!(s, "  note       {n}").ok();
+    }
+    writeln!(s, "Next").ok();
+    for c in &commands {
+        writeln!(s, "  {c}").ok();
+    }
+    let value = json!({
+        "path": show(path),
+        "kind": "parquet",
+        "size_bytes": info.size_bytes,
+        "num_rows": info.num_rows,
+        "row_groups": info.row_groups,
+        "codecs": info.codecs,
+        "created_by": info.created_by,
+        "bytes_read": info.bytes_read,
+        "encoding": {"name": "utf-8", "label": "UTF-8 (Parquet spec)", "blob_columns": blobs},
+        "columns": info.columns,
+        "key_value": info.key_value.iter().map(|(k, v)| json!({"key": k, "value": v})).collect::<Vec<_>>(),
+        "commands": commands,
+        "notes": notes,
+    });
+    Ok((s, value))
+}
+
+fn sqlite(path: &Path) -> anyhow::Result<(String, serde_json::Value)> {
+    let info = sqlite_info::read_schema(path)?;
+    let p = quote(&show(path));
+    let mut out_dir = path.to_path_buf();
+    let stem = path
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "out".into());
+    out_dir.set_file_name(format!("{stem}_parquet"));
+    let commands = vec![
+        format!("sheen convert {p} -o {}", quote(&show(&out_dir))),
+        format!("sheen convert {p} --list-tables"),
+        format!("sheen head {p} -n 5"),
+    ];
+    let notes = vec![
+        "declared types are hints only: SQLite lets any column hold any value; convert picks \
+         types from the values really stored"
+            .to_string(),
+    ];
+    let n_tables = info.tables.iter().filter(|t| t.kind == "table").count();
+    let n_views = info.tables.len() - n_tables;
+
+    let mut s = String::new();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    writeln!(s, "{name}  (SQLite database)").ok();
+    writeln!(s, "  path       {}", show(path)).ok();
+    writeln!(s, "  size       {}", bytes(info.size_bytes)).ok();
+    writeln!(s, "  encoding   {} (PRAGMA encoding)", info.encoding).ok();
+    writeln!(s, "Tables ({n_tables}) and views ({n_views})").ok();
+    for t in &info.tables {
+        let view = if t.kind == "view" { " (view)" } else { "" };
+        let cols: Vec<String> = t
+            .columns
+            .iter()
+            .map(|c| {
+                if c.declared_type.is_empty() {
+                    c.name.clone()
+                } else {
+                    format!("{} {}", c.name, c.declared_type)
+                }
+            })
+            .collect();
+        writeln!(s, "  {}{view}: {}", t.name, cols.join(", ")).ok();
+    }
+    for n in &notes {
+        writeln!(s, "  note       {n}").ok();
+    }
+    writeln!(s, "Next").ok();
+    for c in &commands {
+        writeln!(s, "  {c}").ok();
+    }
+    let value = json!({
+        "path": show(path),
+        "kind": "sqlite",
+        "size_bytes": info.size_bytes,
+        "encoding": {"name": info.encoding},
+        "tables": info.tables,
+        "commands": commands,
+        "notes": notes,
+    });
+    Ok((s, value))
+}
+
 fn analyze(path: &Path, args: &AnalyzeArgs) -> anyhow::Result<Report> {
-    text::require_text(path, "analyze")?;
     let forced = text::encoding(args.text.from.as_deref())?;
     let st = encoding::scan(
         path,

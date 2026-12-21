@@ -5,6 +5,8 @@ mod cli;
 mod fix_utf8;
 mod head;
 mod inputs;
+mod render;
+mod schema;
 mod text;
 mod ui;
 
@@ -32,8 +34,8 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
         Command::Analyze(a) => analyze::run(a, g),
         Command::FixUtf8(a) => fix_utf8::run(a, g),
         Command::Head(a) => head::run(a, g),
+        Command::Schema(a) => schema::run(a, g),
         Command::Convert(_)
-        | Command::Schema(_)
         | Command::Search(_)
         | Command::Sheet(_)
         | Command::Torrent(_)

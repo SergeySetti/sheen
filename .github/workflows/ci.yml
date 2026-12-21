@@ -15,7 +15,7 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
   # Keep in step with rust-version in Cargo.toml.
-  MSRV: "1.88"
+  MSRV: "1.89"
 
 jobs:
   lint:

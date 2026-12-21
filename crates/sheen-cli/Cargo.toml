@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+arrow.workspace = true
 clap.workspace = true
 dunce.workspace = true
 serde.workspace = true
@@ -24,6 +25,7 @@ sheen-core.workspace = true
 sheen-formats.workspace = true
 sheen-search.workspace = true
 sheen-torrent.workspace = true
+terminal_size.workspace = true
 
 [dev-dependencies]
 assert_cmd.workspace = true
@@ -31,6 +33,8 @@ predicates.workspace = true
 bzip2.workspace = true
 flate2.workspace = true
 liblzma.workspace = true
+parquet.workspace = true
+rusqlite.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 zstd.workspace = true

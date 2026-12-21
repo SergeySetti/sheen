@@ -56,9 +56,9 @@ pub(crate) enum Command {
     /// Stream a text file into a clean UTF-8 copy
     #[command(name = "fix-utf8")]
     FixUtf8(FixUtf8Args),
-    /// Columns and types of Parquet files, read from the footer only
+    /// Columns and types of Parquet files (footer only) and SQLite databases
     Schema(SchemaArgs),
-    /// First N rows of a Parquet or text file
+    /// First N rows of a Parquet file or SQLite table, or first N lines of a text file
     Head(HeadArgs),
     /// Search across Parquet files, folders and globs
     Search(SearchArgs),
@@ -273,11 +273,11 @@ pub(crate) struct FixUtf8Args {
 
 #[derive(Debug, Args)]
 pub(crate) struct SchemaArgs {
-    /// Parquet files, folders or globs
+    /// Parquet or SQLite files, folders or globs
     #[arg(value_name = "PATH")]
     pub(crate) inputs: Vec<String>,
 
-    /// Only show columns whose name contains this text
+    /// Only show columns whose name or type contains this text (any case)
     #[arg(long, value_name = "TEXT")]
     pub(crate) filter: Option<String>,
 }
@@ -291,6 +291,10 @@ pub(crate) struct HeadArgs {
     /// Number of rows
     #[arg(short = 'n', long, value_name = "N", default_value_t = 10)]
     pub(crate) rows: usize,
+
+    /// SQLite: only this table (default: every table and view)
+    #[arg(long, value_name = "NAME")]
+    pub(crate) table: Option<String>,
 }
 
 #[derive(Debug, Args)]
