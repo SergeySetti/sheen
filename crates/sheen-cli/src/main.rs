@@ -1,6 +1,12 @@
 //! The `sheen` binary.
 
+mod analyze;
 mod cli;
+mod fix_utf8;
+mod head;
+mod inputs;
+mod text;
+mod ui;
 
 use std::process::ExitCode;
 
@@ -21,12 +27,13 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
+    let g = &cli.global;
     match &cli.command {
-        Command::Analyze(_)
-        | Command::Convert(_)
-        | Command::FixUtf8(_)
+        Command::Analyze(a) => analyze::run(a, g),
+        Command::FixUtf8(a) => fix_utf8::run(a, g),
+        Command::Head(a) => head::run(a, g),
+        Command::Convert(_)
         | Command::Schema(_)
-        | Command::Head(_)
         | Command::Search(_)
         | Command::Sheet(_)
         | Command::Torrent(_)

@@ -1,0 +1,330 @@
+{
+  "ascii.csv": {
+    "kind": "csv",
+    "codec": "ascii",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "ascii.csv.utf8",
+    "show_head": [
+      "user_id,full_name,email,phone,city",
+      "1,Alice,a@x.test,+380501111111,Kyiv",
+      "1,Alice,a@x.test,+380501111111,Kyiv",
+      "1,Alice,a@x.test,+380501111111,Kyiv",
+      "1,Alice,a@x.test,+380501111111,Kyiv"
+    ],
+    "show_head_encoding": "ASCII (valid UTF-8)"
+  },
+  "comments.csv": {
+    "kind": "csv",
+    "codec": "utf-8",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "comments.csv.utf8",
+    "show_head": [
+      "# export 2024-01-01",
+      "# source: test",
+      "user_id;full_name;email;phone;city",
+      "1000;Бондаренко Юлія;user0@mail.test;+380501058756;Дніпро",
+      "1001;Коваленко Тетяна;user1@mail.test;+380507541208;Чернігів"
+    ],
+    "show_head_encoding": "UTF-8 (no BOM)"
+  },
+  "cp1251.csv": {
+    "kind": "csv",
+    "codec": "cp1251",
+    "bom": null,
+    "invalid_sequences": 1097,
+    "first_invalid_offset": 40,
+    "line_endings": "LF",
+    "to_utf8": "cp1251.csv.utf8"
+  },
+  "cp866.csv": {
+    "kind": "csv",
+    "codec": "cp1125",
+    "bom": null,
+    "invalid_sequences": 872,
+    "first_invalid_offset": 40,
+    "line_endings": "LF",
+    "to_utf8": "cp866.csv.utf8"
+  },
+  "data.json": {
+    "kind": "json",
+    "codec": "ascii",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "data.json.utf8",
+    "show_head": [
+      "[",
+      "  {\"id\": 0},",
+      "  {\"id\": 1},",
+      "  {\"id\": 2},",
+      "  {\"id\": 3},"
+    ],
+    "show_head_encoding": "ASCII (valid UTF-8)"
+  },
+  "data.jsonl": {
+    "kind": "jsonl",
+    "codec": "utf-8",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "data.jsonl.utf8",
+    "show_head": [
+      "{\"id\": 0, \"name\": \"Бондаренко Юлія\"}",
+      "{\"id\": 1, \"name\": \"Коваленко Тетяна\"}",
+      "{\"id\": 2, \"name\": \"Мельник Олена\"}",
+      "{\"id\": 3, \"name\": \"Шевченко Сергій\"}",
+      "{\"id\": 4, \"name\": \"Поліщук Дмитро\"}"
+    ],
+    "show_head_encoding": "UTF-8 (no BOM)"
+  },
+  "dump.pgcopy": {
+    "kind": "pgcopy",
+    "codec": "utf-8",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "dump.pgcopy.utf8",
+    "show_head": [
+      "1000\tБондаренко Юлія\t\\N\tДніпро",
+      "1001\tКоваленко Тетяна\t\\N\tЧернігів",
+      "1002\tМельник Олена\t\\N\tЧернігів",
+      "1003\tШевченко Сергій\t\\N\tКиїв",
+      "1004\tПоліщук Дмитро\t\\N\tЛьвів"
+    ],
+    "show_head_encoding": "UTF-8 (no BOM)"
+  },
+  "koi8r.csv": {
+    "kind": "csv",
+    "codec": "koi8-r",
+    "bom": null,
+    "invalid_sequences": 1097,
+    "first_invalid_offset": 40,
+    "line_endings": "LF",
+    "to_utf8": "koi8r.csv.utf8"
+  },
+  "mixed_eol.txt": {
+    "kind": "csv",
+    "codec": "ascii",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "mixed CRLF/LF/CR",
+    "to_utf8": "mixed_eol.txt.utf8",
+    "show_head": [
+      "one",
+      "two",
+      "three",
+      "four"
+    ],
+    "show_head_encoding": "ASCII (valid UTF-8)"
+  },
+  "noheader.csv": {
+    "kind": "csv",
+    "codec": "utf-8",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "noheader.csv.utf8",
+    "show_head": [
+      "1000,Бондаренко Юлія,user0@mail.test,+380501058756,Дніпро",
+      "1001,Коваленко Тетяна,user1@mail.test,+380507541208,Чернігів",
+      "1002,Мельник Олена,user2@mail.test,+380501574702,Чернігів",
+      "1003,Шевченко Сергій,user3@mail.test,+380507260626,Київ",
+      "1004,Поліщук Дмитро,user4@mail.test,+380503837993,Львів"
+    ],
+    "show_head_encoding": "UTF-8 (no BOM)"
+  },
+  "preamble_tab.txt": {
+    "python_error": "ValueError: bad delimiter value",
+    "to_utf8": "preamble_tab.txt.utf8",
+    "show_head": [
+      "https://leaks0.example/dumps/2024",
+      "https://leaks1.example/dumps/2024",
+      "https://leaks2.example/dumps/2024",
+      "https://leaks3.example/dumps/2024",
+      "https://leaks4.example/dumps/2024"
+    ],
+    "show_head_encoding": "UTF-8 (no BOM)"
+  },
+  "single_column.txt": {
+    "kind": "csv",
+    "codec": "ascii",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "single_column.txt.utf8",
+    "show_head": [
+      "# emails",
+      "",
+      "user0@mail.test",
+      "user1@mail.test",
+      "user2@mail.test"
+    ],
+    "show_head_encoding": "ASCII (valid UTF-8)"
+  },
+  "utf16be.csv": {
+    "kind": "csv",
+    "codec": "utf-16-be",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "utf16be.csv.utf8",
+    "show_head": [
+      "user_id,full_name,email,phone,city",
+      "1000,Бондаренко Юлія,user0@mail.test,+380501058756,Дніпро",
+      "1001,Коваленко Тетяна,user1@mail.test,+380507541208,Чернігів",
+      "1002,Мельник Олена,user2@mail.test,+380501574702,Чернігів",
+      "1003,Шевченко Сергій,user3@mail.test,+380507260626,Київ"
+    ],
+    "show_head_encoding": "UTF-16 BE (no BOM, guessed)"
+  },
+  "utf16be_bom.csv": {
+    "kind": "csv",
+    "codec": "utf-16-be",
+    "bom": "utf-16-be",
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "utf16be_bom.csv.utf8",
+    "show_head": [
+      "user_id,full_name,email,phone,city",
+      "1000,Бондаренко Юлія,user0@mail.test,+380501058756,Дніпро",
+      "1001,Коваленко Тетяна,user1@mail.test,+380507541208,Чернігів",
+      "1002,Мельник Олена,user2@mail.test,+380501574702,Чернігів",
+      "1003,Шевченко Сергій,user3@mail.test,+380507260626,Київ"
+    ],
+    "show_head_encoding": "UTF-16 BE (BOM)"
+  },
+  "utf16le.csv": {
+    "kind": "csv",
+    "codec": "utf-16-le",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "utf16le.csv.utf8",
+    "show_head": [
+      "user_id,full_name,email,phone,city",
+      "1000,Бондаренко Юлія,user0@mail.test,+380501058756,Дніпро",
+      "1001,Коваленко Тетяна,user1@mail.test,+380507541208,Чернігів",
+      "1002,Мельник Олена,user2@mail.test,+380501574702,Чернігів",
+      "1003,Шевченко Сергій,user3@mail.test,+380507260626,Київ"
+    ],
+    "show_head_encoding": "UTF-16 LE (no BOM, guessed)"
+  },
+  "utf16le_bom.csv": {
+    "kind": "csv",
+    "codec": "utf-16-le",
+    "bom": "utf-16-le",
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "utf16le_bom.csv.utf8",
+    "show_head": [
+      "user_id,full_name,email,phone,city",
+      "1000,Бондаренко Юлія,user0@mail.test,+380501058756,Дніпро",
+      "1001,Коваленко Тетяна,user1@mail.test,+380507541208,Чернігів",
+      "1002,Мельник Олена,user2@mail.test,+380501574702,Чернігів",
+      "1003,Шевченко Сергій,user3@mail.test,+380507260626,Київ"
+    ],
+    "show_head_encoding": "UTF-16 LE (BOM)"
+  },
+  "utf32le_bom.csv": {
+    "kind": "csv",
+    "codec": "utf-32-le",
+    "bom": "utf-32-le",
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "utf32le_bom.csv.utf8",
+    "show_head": [
+      "user_id,full_name,email,phone,city",
+      "1000,Бондаренко Юлія,user0@mail.test,+380501058756,Дніпро",
+      "1001,Коваленко Тетяна,user1@mail.test,+380507541208,Чернігів",
+      "1002,Мельник Олена,user2@mail.test,+380501574702,Чернігів",
+      "1003,Шевченко Сергій,user3@mail.test,+380507260626,Київ"
+    ],
+    "show_head_encoding": "UTF-32 LE (BOM)"
+  },
+  "utf8.csv": {
+    "kind": "csv",
+    "codec": "utf-8",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "utf8.csv.utf8",
+    "show_head": [
+      "user_id,full_name,email,phone,city",
+      "1000,Бондаренко Юлія,user0@mail.test,+380501058756,Дніпро",
+      "1001,Коваленко Тетяна,user1@mail.test,+380507541208,Чернігів",
+      "1002,Мельник Олена,user2@mail.test,+380501574702,Чернігів",
+      "1003,Шевченко Сергій,user3@mail.test,+380507260626,Київ"
+    ],
+    "show_head_encoding": "UTF-8 (no BOM)"
+  },
+  "utf8.csv.gz": {
+    "kind": "csv",
+    "codec": "utf-8",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "utf8.csv.gz.utf8"
+  },
+  "utf8_bom.csv": {
+    "kind": "csv",
+    "codec": "utf-8-sig",
+    "bom": "utf-8-sig",
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "LF",
+    "to_utf8": "utf8_bom.csv.utf8",
+    "show_head": [
+      "user_id,full_name,email,phone,city",
+      "1000,Бондаренко Юлія,user0@mail.test,+380501058756,Дніпро",
+      "1001,Коваленко Тетяна,user1@mail.test,+380507541208,Чернігів",
+      "1002,Мельник Олена,user2@mail.test,+380501574702,Чернігів",
+      "1003,Шевченко Сергій,user3@mail.test,+380507260626,Київ"
+    ],
+    "show_head_encoding": "UTF-8 with BOM"
+  },
+  "utf8_broken.csv": {
+    "kind": "csv",
+    "codec": "utf-8",
+    "bom": null,
+    "invalid_sequences": 3,
+    "first_invalid_offset": 40,
+    "line_endings": "LF",
+    "to_utf8": "utf8_broken.csv.utf8"
+  },
+  "utf8_crlf.csv": {
+    "kind": "csv",
+    "codec": "utf-8",
+    "bom": null,
+    "invalid_sequences": 0,
+    "first_invalid_offset": null,
+    "line_endings": "CRLF",
+    "to_utf8": "utf8_crlf.csv.utf8",
+    "show_head": [
+      "user_id,full_name,email,phone,city",
+      "1000,Бондаренко Юлія,user0@mail.test,+380501058756,Дніпро",
+      "1001,Коваленко Тетяна,user1@mail.test,+380507541208,Чернігів",
+      "1002,Мельник Олена,user2@mail.test,+380501574702,Чернігів",
+      "1003,Шевченко Сергій,user3@mail.test,+380507260626,Київ"
+    ],
+    "show_head_encoding": "UTF-8 (no BOM)"
+  }
+}
