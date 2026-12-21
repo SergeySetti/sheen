@@ -40,7 +40,7 @@ fn every_subcommand_has_help() {
 
 #[test]
 fn later_subcommands_are_not_implemented_yet() {
-    for name in ["convert", "schema", "search", "sheet", "torrent", "history"] {
+    for name in ["convert", "search", "sheet", "torrent", "history"] {
         let args: &[&str] = match name {
             "sheet" => &["x.parquet"],
             "search" => &["query"],
@@ -200,19 +200,6 @@ fn no_input_is_an_error() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("no input"));
-}
-
-#[test]
-fn parquet_and_sqlite_wait_for_m2() {
-    let dir = tempfile::tempdir().unwrap();
-    let p = dir.path().join("x.bin");
-    std::fs::write(&p, b"PAR1\x15\x04 rest").unwrap();
-    sheen()
-        .arg("analyze")
-        .arg(&p)
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("Parquet file"));
 }
 
 #[test]

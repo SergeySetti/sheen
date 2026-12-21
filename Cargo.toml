@@ -6,8 +6,8 @@ default-members = ["crates/sheen-cli"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-# arrow / parquet 60 need 1.88; keep this in step with the arrow-rs we pin.
-rust-version = "1.88"
+# rusqlite 0.44 needs 1.89 (arrow / parquet 60 need 1.88); raise it together with them.
+rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 authors = ["Sergii Setti"]
 
@@ -22,6 +22,13 @@ clap = { version = "4.6", features = ["derive", "wrap_help"] }
 thiserror = "2.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+
+# Columnar and SQLite (M2)
+arrow = { version = "60.2.0", default-features = false, features = ["prettyprint", "json", "chrono-tz"] }
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "snap", "zstd", "lz4", "brotli", "flate2-zlib-rs", "simdutf8"] }
+bytes = "1.12.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+terminal_size = "0.4.4"
 
 # Input layer (M1)
 bzip2 = "0.6.1"

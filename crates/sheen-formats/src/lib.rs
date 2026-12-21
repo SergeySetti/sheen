@@ -1,4 +1,9 @@
-//! Sources (csv, tsv, jsonl, json, pgcopy, sqlite, mysql) and sinks (parquet, csv, jsonl,
-//! mongo) for `sheen`, and the registry that picks a source by content.
-//!
-//! M0: empty. Sources arrive in M3 and M4, see `docs/PLAN.md` §5.
+//! Sources and sinks of `sheen`. M2: reading Parquet (footer and first rows) and SQLite
+//! (schema and first rows). Converters arrive with M3 and M4. See `docs/PLAN.md` §3.
+
+pub mod parquet_info;
+pub mod parquet_rows;
+pub mod sqlite_info;
+
+#[doc(hidden)]
+pub mod test_util;

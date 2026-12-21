@@ -8,7 +8,15 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+arrow.workspace = true
+bytes.workspace = true
+parquet.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
 sheen-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

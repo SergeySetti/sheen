@@ -4,32 +4,50 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::bail;
-use sheen_core::compress::{self, read_full};
+use sheen_core::compress::{self, Compression, read_full};
 use sheen_core::dialect::{self, DialectOptions};
 use sheen_core::encoding::TextEncoding;
 use sheen_core::sniff::FileKind;
 
 use crate::cli::{Preamble, TextOpts};
 
-/// The kind of file at `path`, from its first (decompressed) bytes.
-pub(crate) fn file_kind(path: &Path) -> anyhow::Result<FileKind> {
+/// The kind of file at `path`, from its first (decompressed) bytes, and its compression.
+pub(crate) fn probe(path: &Path) -> anyhow::Result<(FileKind, Compression)> {
     let mut o = compress::open(path)?;
     let mut magic = [0u8; 16];
     let n = read_full(&mut o.reader as &mut dyn Read, &mut magic)
         .map_err(|e| sheen_core::Error::io(path, e))?;
-    Ok(FileKind::detect(&magic[..n]))
+    Ok((FileKind::detect(&magic[..n]), o.compression))
 }
 
-/// Fails for Parquet and SQLite files, which M2 handles.
+/// Parquet and SQLite need random access: a compressed one must be unpacked first.
+pub(crate) fn require_plain(path: &Path, kind: FileKind, c: Compression) -> anyhow::Result<()> {
+    if c.is_compressed() {
+        let what = match kind {
+            FileKind::Parquet => "Parquet file",
+            FileKind::Sqlite => "SQLite database",
+            FileKind::Text => return Ok(()),
+        };
+        bail!(
+            "{}: {} compressed with {}; unpack it first (it needs random access)",
+            crate::ui::show(path),
+            what,
+            c.name()
+        );
+    }
+    Ok(())
+}
+
+/// Fails unless `path` is a text file.
 pub(crate) fn require_text(path: &Path, command: &'static str) -> anyhow::Result<()> {
-    match file_kind(path)? {
+    match probe(path)?.0 {
         FileKind::Text => Ok(()),
         FileKind::Parquet => bail!(
-            "{}: Parquet file; {command} for Parquet is not implemented yet",
+            "{}: Parquet file; `{command}` works on text files",
             crate::ui::show(path)
         ),
         FileKind::Sqlite => bail!(
-            "{}: SQLite database; {command} for SQLite is not implemented yet",
+            "{}: SQLite database; `{command}` works on text files",
             crate::ui::show(path)
         ),
     }
