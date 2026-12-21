@@ -204,27 +204,27 @@ pub fn detect(head: &str, complete: bool, opts: &DialectOptions) -> Dialect {
     }
 
     let preamble = classify_preamble(&lines[..start.min(lines.len())], opts);
-    let content: Vec<usize> = (start..lines.len()).filter(|&i| !skip[i]).collect();
-    let deviating = content
-        .iter()
-        .filter(|&&i| field_count(lines[i], delimiter) != columns)
-        .count() as u64;
-
-    let split_rows = count_split_rows(
-        &content
-            .iter()
-            .map(|&i| field_count(lines[i], delimiter))
-            .collect::<Vec<_>>(),
-        columns,
-    );
-
+    // Records from the start on: (first line, fields).
+    let recs: Vec<(usize, usize)> = if single {
+        (start..lines.len())
+            .filter(|&i| !skip[i])
+            .map(|i| (i, 1))
+            .collect()
+    } else {
+        record_counts(&lines, &skip, delimiter)
+            .into_iter()
+            .filter(|r| r.0 >= start)
+            .collect()
+    };
+    let deviating = recs.iter().filter(|r| r.1 != columns).count() as u64;
+    let split_rows = count_split_rows(&recs.iter().map(|r| r.1).collect::<Vec<_>>(), columns);
     let first = lines.get(start).copied().unwrap_or_default();
     let header_fields = split_fields(first, delimiter);
-    let rows: Vec<Vec<String>> = content
+    let rows: Vec<Vec<String>> = recs
         .iter()
-        .filter(|&&i| i > start)
+        .filter(|r| r.0 > start)
         .take(50)
-        .map(|&i| split_fields(lines[i], delimiter))
+        .map(|r| split_fields(lines[r.0], delimiter))
         .filter(|r| r.len() == columns)
         .collect();
 
@@ -340,8 +340,9 @@ struct Candidate {
 fn earliest_run(lines: &[&str], skip: &[bool], delims: &[u8]) -> Option<Candidate> {
     let mut best: Option<Candidate> = None;
     for &d in delims {
-        let idx: Vec<usize> = (0..lines.len()).filter(|&i| !skip[i]).collect();
-        let counts: Vec<usize> = idx.iter().map(|&i| field_count(lines[i], d)).collect();
+        let recs = record_counts(lines, skip, d);
+        let idx: Vec<usize> = recs.iter().map(|r| r.0).collect();
+        let counts: Vec<usize> = recs.iter().map(|r| r.1).collect();
         for k in 0..idx.len() {
             let f = counts[k];
             if f < 2 {
@@ -387,15 +388,17 @@ fn better(c: &Candidate, b: &Candidate) -> bool {
 /// The data starts at `start` (given): pick the delimiter with the longest run from there.
 fn best_at(lines: &[&str], skip: &[bool], delims: &[u8], start: usize) -> Option<Candidate> {
     let mut best: Option<Candidate> = None;
-    let first = lines.get(start)?;
+    lines.get(start)?;
     for &d in delims {
-        let f = field_count(first, d);
+        let recs = record_counts(lines, skip, d);
+        let Some(first) = recs.iter().find(|r| r.0 >= start) else {
+            continue;
+        };
+        let f = first.1;
         if f < 2 && delims.len() > 1 {
             continue;
         }
-        let run = (start..lines.len())
-            .filter(|&i| !skip[i] && field_count(lines[i], d) == f)
-            .count();
+        let run = recs.iter().filter(|r| r.0 >= start && r.1 == f).count();
         let c = Candidate {
             delim: d,
             fields: f,
@@ -407,6 +410,61 @@ fn best_at(lines: &[&str], skip: &[bool], delims: &[u8], start: usize) -> Option
         }
     }
     best
+}
+
+/// Quoted fields can hold line breaks. Longer runs are taken to be a stray quote.
+const MAX_RECORD_LINES: usize = 50;
+
+/// `(first line, fields)` of each record that starts at a line not in `skip`; a record whose
+/// quoted field holds a line break takes the lines that follow it.
+fn record_counts(lines: &[&str], skip: &[bool], delim: u8) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if skip[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let (mut n, mut open) = scan(lines[i], delim, false);
+        while open && i + 1 < lines.len() && i - start < MAX_RECORD_LINES {
+            i += 1;
+            let (m, o) = scan(lines[i], delim, true);
+            n += m - 1;
+            open = o;
+        }
+        out.push((start, n));
+        i += 1;
+    }
+    out
+}
+
+/// Fields in `line`, and whether it ends inside quotes. `quoted`: it starts inside quotes
+/// (a line break in a quoted field). A quote opens only at the start of a field; `""` in
+/// quotes is a quote.
+fn scan(line: &str, delim: u8, quoted: bool) -> (usize, bool) {
+    #[derive(PartialEq)]
+    enum S {
+        Start,
+        Field,
+        Quoted,
+        AfterQuote,
+    }
+    let mut s = if quoted { S::Quoted } else { S::Start };
+    let mut n = 1;
+    for &b in line.as_bytes() {
+        s = match s {
+            S::Quoted if b == b'"' => S::AfterQuote,
+            S::Quoted => S::Quoted,
+            S::Start | S::AfterQuote if b == b'"' => S::Quoted,
+            _ if b == delim => {
+                n += 1;
+                S::Start
+            }
+            _ => S::Field,
+        };
+    }
+    (n, s == S::Quoted)
 }
 
 /// One column per line: field counts can't tell junk from data, so only skip blank lines,
@@ -466,7 +524,15 @@ fn is_banner(t: &str) -> bool {
     }
     let art = chars.iter().filter(|&&c| is_art(c)).count();
     let boxed = |c: char| ('\u{2500}'..='\u{259F}').contains(&c);
-    art as f64 >= chars.len() as f64 * 0.6 || (boxed(chars[0]) && boxed(chars[chars.len() - 1]))
+    // `*** emails ***`, `=== Contacts ===`: two or more art characters at both ends.
+    let framed = chars.len() >= 5
+        && chars[..2].iter().all(|&c| is_art(c) && c != '.')
+        && chars[chars.len() - 2..]
+            .iter()
+            .all(|&c| is_art(c) && c != '.');
+    art as f64 >= chars.len() as f64 * 0.6
+        || (boxed(chars[0]) && boxed(chars[chars.len() - 1]))
+        || framed
 }
 
 fn classify_preamble(lines: &[&str], opts: &DialectOptions) -> Preamble {
@@ -488,27 +554,7 @@ fn classify_preamble(lines: &[&str], opts: &DialectOptions) -> Preamble {
 
 /// Fields in `line`, quote-aware within the line (a quote opens only at the start of a field).
 pub fn field_count(line: &str, delim: u8) -> usize {
-    let mut n = 1;
-    let mut in_q = false;
-    let mut at_start = true;
-    for &b in line.as_bytes() {
-        if in_q {
-            if b == b'"' {
-                in_q = false;
-            }
-            continue;
-        }
-        if b == delim {
-            n += 1;
-            at_start = true;
-            continue;
-        }
-        if b == b'"' && at_start {
-            in_q = true;
-        }
-        at_start = false;
-    }
-    n
+    scan(line, delim, false).0
 }
 
 /// Splits `line` into fields (quote-aware, quotes removed, `""` → `"`, trimmed).

@@ -40,7 +40,7 @@ fn every_subcommand_has_help() {
 
 #[test]
 fn later_subcommands_are_not_implemented_yet() {
-    for name in ["convert", "search", "sheet", "torrent", "history"] {
+    for name in ["search", "sheet", "torrent", "history"] {
         let args: &[&str] = match name {
             "sheet" => &["x.parquet"],
             "search" => &["query"],

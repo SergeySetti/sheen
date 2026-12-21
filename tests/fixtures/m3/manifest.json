@@ -1,0 +1,136 @@
+{
+  "quoted.csv": {
+    "parity": "duckdb",
+    "delimiter": ",",
+    "header_line": 1,
+    "header": true,
+    "rows": 80,
+    "rejects": 1,
+    "types": {
+      "id": "Int64",
+      "name": "Utf8",
+      "note": "Utf8",
+      "score": "Float64",
+      "active": "Boolean"
+    },
+    "args": [],
+    "repeated_headers": 0
+  },
+  "typed.tsv": {
+    "parity": "duckdb",
+    "delimiter": "\t",
+    "header_line": 1,
+    "header": true,
+    "rows": 50,
+    "types": {
+      "id": "Int64",
+      "price": "Float64",
+      "zip": "Utf8",
+      "phone": "Utf8",
+      "delta": "Int64"
+    },
+    "args": [],
+    "rejects": 0,
+    "repeated_headers": 0
+  },
+  "late_text.csv": {
+    "args": [
+      "--infer-rows",
+      "5"
+    ],
+    "delimiter": ",",
+    "header_line": 1,
+    "header": true,
+    "rows": 21,
+    "rejects": 1,
+    "repeated_headers": 0
+  },
+  "pre_urls_banner.txt": {
+    "parity": "duckdb",
+    "delimiter": "\t",
+    "header_line": 12,
+    "header": true,
+    "rows": 40,
+    "args": [],
+    "rejects": 0,
+    "repeated_headers": 0
+  },
+  "pre_banner_delim.csv": {
+    "parity": "duckdb",
+    "delimiter": ",",
+    "header_line": 5,
+    "header": true,
+    "rows": 40,
+    "args": [],
+    "rejects": 0,
+    "repeated_headers": 0
+  },
+  "pre_hash_comments.csv": {
+    "args": [
+      "--comment",
+      "#"
+    ],
+    "delimiter": ";",
+    "header_line": 3,
+    "header": true,
+    "rows": 30,
+    "rejects": 0,
+    "repeated_headers": 0
+  },
+  "pre_noheader_pipe.txt": {
+    "parity": "duckdb",
+    "delimiter": "|",
+    "header_line": 6,
+    "header": false,
+    "rows": 30,
+    "args": [],
+    "rejects": 0,
+    "repeated_headers": 0
+  },
+  "pre_repeated_header.csv": {
+    "delimiter": ",",
+    "header_line": 1,
+    "header": true,
+    "rows": 60,
+    "repeated_headers": 1,
+    "args": [],
+    "rejects": 0
+  },
+  "pre_trailing_banner.csv": {
+    "delimiter": ",",
+    "header_line": 1,
+    "header": true,
+    "rows": 30,
+    "rejects": 2,
+    "args": [],
+    "repeated_headers": 0
+  },
+  "pre_single_column.txt": {
+    "delimiter": null,
+    "header_line": 3,
+    "header": false,
+    "rows": 30,
+    "args": [],
+    "rejects": 0,
+    "repeated_headers": 0
+  },
+  "escapes.pgcopy": {
+    "parity": "pgcopy",
+    "args": [
+      "-f",
+      "pgcopy",
+      "--names",
+      "id,name,email,city"
+    ],
+    "rows": 40,
+    "rejects": 1,
+    "repeated_headers": 0
+  },
+  "mixed.jsonl": {
+    "parity": "jsonl",
+    "rows": 40,
+    "rejects": 1,
+    "args": [],
+    "repeated_headers": 0
+  }
+}
