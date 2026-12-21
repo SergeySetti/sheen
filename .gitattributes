@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.rs text eol=lf
+*.ps1 text eol=crlf
+# Fixtures are bytes: never let git rewrite line endings or encodings.
+tests/fixtures/** -text

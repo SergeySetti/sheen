@@ -1,0 +1,30 @@
+[package]
+name = "sheen-cli"
+description = "Put a shine on raw data dumps: convert, inspect and search CSV, JSON, PostgreSQL COPY and SQLite dumps as Parquet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["parquet", "csv", "osint", "cli", "arrow"]
+categories = ["command-line-utilities", "encoding"]
+
+[[bin]]
+name = "sheen"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+sheen-core.workspace = true
+sheen-formats.workspace = true
+sheen-search.workspace = true
+sheen-torrent.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+predicates.workspace = true
+
+[lints]
+workspace = true

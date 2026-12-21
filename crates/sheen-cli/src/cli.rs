@@ -1,0 +1,432 @@
+//! Command-line interface: every subcommand and flag of the target interface in README.md.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+/// Put a shine on raw data dumps.
+#[derive(Debug, Parser)]
+#[command(name = "sheen", version, about, long_about = None, propagate_version = true)]
+pub(crate) struct Cli {
+    #[command(flatten)]
+    pub(crate) global: GlobalOpts,
+
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+/// Flags accepted by every subcommand.
+#[derive(Debug, Args)]
+pub(crate) struct GlobalOpts {
+    /// Read input paths from FILE, one per line (stdin works the same way)
+    #[arg(short = 'l', long = "list", value_name = "FILE", global = true)]
+    pub(crate) list: Option<PathBuf>,
+
+    /// Machine-readable JSON Lines output
+    #[arg(short = 'j', long, global = true)]
+    pub(crate) jsonl: bool,
+
+    /// Results only, with no banner or log lines
+    #[arg(long, global = true, conflicts_with_all = ["verbose", "debug"])]
+    pub(crate) silent: bool,
+
+    /// More logging (repeat for more)
+    #[arg(short, long, action = clap::ArgAction::Count, global = true)]
+    pub(crate) verbose: u8,
+
+    /// Debug logging
+    #[arg(long, global = true)]
+    pub(crate) debug: bool,
+
+    /// Live progress and, at the end, a per-phase time breakdown
+    #[arg(long, global = true)]
+    pub(crate) stats: bool,
+
+    /// Worker threads (default: number of CPUs)
+    #[arg(short = 't', long, value_name = "N", global = true)]
+    pub(crate) threads: Option<usize>,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Command {
+    /// Check files: encoding, format, CSV dialect, preamble and header; print the command to run next
+    Analyze(AnalyzeArgs),
+    /// Convert any supported input to Parquet
+    Convert(Box<ConvertArgs>),
+    /// Stream a text file into a clean UTF-8 copy
+    #[command(name = "fix-utf8")]
+    FixUtf8(FixUtf8Args),
+    /// Columns and types of Parquet files, read from the footer only
+    Schema(SchemaArgs),
+    /// First N rows of a Parquet or text file
+    Head(HeadArgs),
+    /// Search across Parquet files, folders and globs
+    Search(SearchArgs),
+    /// A DuckDB SQL cheat sheet for one Parquet file and its real column names
+    Sheet(SheetArgs),
+    /// List the files inside .torrent files (v1 and v2)
+    Torrent(TorrentArgs),
+    /// Past analyses, newest first; `@N` reopens one wherever a path is expected
+    History(HistoryArgs),
+}
+
+impl Command {
+    /// The subcommand name as typed on the command line.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Analyze(_) => "analyze",
+            Self::Convert(_) => "convert",
+            Self::FixUtf8(_) => "fix-utf8",
+            Self::Schema(_) => "schema",
+            Self::Head(_) => "head",
+            Self::Search(_) => "search",
+            Self::Sheet(_) => "sheet",
+            Self::Torrent(_) => "torrent",
+            Self::History(_) => "history",
+        }
+    }
+}
+
+/// How delimited text is read: encoding, dialect, preamble and header (docs/PLAN.md §3).
+#[derive(Debug, Args)]
+#[command(next_help_heading = "Text input")]
+pub(crate) struct TextOpts {
+    /// Source encoding, e.g. cp1251 (default: detected)
+    #[arg(long, value_name = "ENCODING")]
+    pub(crate) from: Option<String>,
+
+    /// Field delimiter (default: detected), e.g. ',' ';' '|' or '\t'
+    #[arg(short = 'd', long, value_name = "CHAR")]
+    pub(crate) delimiter: Option<String>,
+
+    /// Skip exactly N lines before the data (turns preamble detection off)
+    #[arg(long, value_name = "N", conflicts_with = "preamble")]
+    pub(crate) skip_lines: Option<u64>,
+
+    /// The header is on line N (1-based)
+    #[arg(long, value_name = "N", conflicts_with = "no_header")]
+    pub(crate) header_line: Option<u64>,
+
+    /// The data has no header line; columns are named col_1 ... col_N
+    #[arg(long)]
+    pub(crate) no_header: bool,
+
+    /// Skip lines that start with this prefix anywhere in the file
+    #[arg(long, value_name = "PREFIX")]
+    pub(crate) comment: Option<String>,
+
+    /// Preamble detection
+    #[arg(long, value_enum, default_value_t = Preamble::Auto)]
+    pub(crate) preamble: Preamble,
+
+    /// Treat this token as null, e.g. '\N' or '\Z' (repeatable)
+    #[arg(long, value_name = "TOKEN")]
+    pub(crate) null: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Preamble {
+    /// Find junk lines before the header by field-count stability
+    Auto,
+    /// The first line is the header (or data, with --no-header)
+    None,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct AnalyzeArgs {
+    /// Files, folders or globs to check
+    #[arg(value_name = "PATH")]
+    pub(crate) inputs: Vec<String>,
+
+    /// Scan all bytes, not only the first 8 MB
+    #[arg(long)]
+    pub(crate) full: bool,
+
+    /// Force the input format
+    #[arg(short = 'f', long, value_enum)]
+    pub(crate) format: Option<Format>,
+
+    #[command(flatten)]
+    pub(crate) text: TextOpts,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Format {
+    Csv,
+    Tsv,
+    Json,
+    Jsonl,
+    Pgcopy,
+    Sqlite,
+    Mysql,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Compression {
+    Zstd,
+    Snappy,
+    Lz4,
+    Gzip,
+    None,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ConvertArgs {
+    /// Files, folders, globs or archives to convert
+    #[arg(value_name = "PATH")]
+    pub(crate) inputs: Vec<String>,
+
+    /// Output file or folder
+    #[arg(short = 'o', long, value_name = "PATH")]
+    pub(crate) output: Option<PathBuf>,
+
+    /// Force the input format (default: detected from content)
+    #[arg(short = 'f', long, value_enum)]
+    pub(crate) format: Option<Format>,
+
+    /// Only take inputs matching this glob, e.g. '*.gz'
+    #[arg(long, value_name = "GLOB")]
+    pub(crate) glob: Option<String>,
+
+    /// Column names, comma-separated (for inputs without a header)
+    #[arg(long, value_name = "A,B,C", value_delimiter = ',')]
+    pub(crate) names: Vec<String>,
+
+    /// Make every column a string; skip type inference
+    #[arg(long)]
+    pub(crate) all_text: bool,
+
+    /// Rows to read for type inference
+    #[arg(long, value_name = "N")]
+    pub(crate) infer_rows: Option<usize>,
+
+    /// JSON: keep only the object under this key, e.g. _source
+    #[arg(long, value_name = "KEY")]
+    pub(crate) source_key: Option<String>,
+
+    /// JSON: flatten nested keys to dotted column names
+    #[arg(long)]
+    pub(crate) flatten: bool,
+
+    /// SQLite: convert only this table
+    #[arg(long, value_name = "NAME", conflicts_with = "query")]
+    pub(crate) table: Option<String>,
+
+    /// SQLite: convert the result of this query
+    #[arg(short = 'q', long, value_name = "SQL")]
+    pub(crate) query: Option<String>,
+
+    /// SQLite: list tables and exit
+    #[arg(long)]
+    pub(crate) list_tables: bool,
+
+    /// Start a new part file every N rows
+    #[arg(long, value_name = "N")]
+    pub(crate) partition_rows: Option<u64>,
+
+    /// Start a new part file when buffered batches reach this size, e.g. 4G
+    #[arg(long, value_name = "SIZE")]
+    pub(crate) partition_mem: Option<String>,
+
+    /// Parquet codec
+    #[arg(long, value_enum, default_value_t = Compression::Zstd)]
+    pub(crate) compression: Compression,
+
+    /// Rows per batch and row group
+    #[arg(long, value_name = "N", default_value_t = 100_000)]
+    pub(crate) batch: usize,
+
+    /// Continue from the *.progress.json sidecar
+    #[arg(long)]
+    pub(crate) resume: bool,
+
+    /// Overwrite existing outputs
+    #[arg(long)]
+    pub(crate) force: bool,
+
+    /// Exit with code 2 if any row went to the .rejects file
+    #[arg(long)]
+    pub(crate) fail_on_rejects: bool,
+
+    #[command(flatten)]
+    pub(crate) text: TextOpts,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct FixUtf8Args {
+    /// Text file to repair
+    #[arg(value_name = "PATH")]
+    pub(crate) input: String,
+
+    /// Output file (default: NAME.utf8.EXT)
+    #[arg(short = 'o', long, value_name = "PATH")]
+    pub(crate) output: Option<PathBuf>,
+
+    /// Source encoding, e.g. cp1251 (default: detected)
+    #[arg(long, value_name = "ENCODING")]
+    pub(crate) from: Option<String>,
+
+    /// Overwrite an existing output
+    #[arg(long)]
+    pub(crate) force: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SchemaArgs {
+    /// Parquet files, folders or globs
+    #[arg(value_name = "PATH")]
+    pub(crate) inputs: Vec<String>,
+
+    /// Only show columns whose name contains this text
+    #[arg(long, value_name = "TEXT")]
+    pub(crate) filter: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct HeadArgs {
+    /// Files to show
+    #[arg(value_name = "PATH")]
+    pub(crate) inputs: Vec<String>,
+
+    /// Number of rows
+    #[arg(short = 'n', long, value_name = "N", default_value_t = 10)]
+    pub(crate) rows: usize,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SearchArgs {
+    /// Paths to search, then the query last; `a|b` means a OR b.
+    /// With paths from stdin or -l, give only the query.
+    #[arg(value_name = "PATH... QUERY", required = true, num_args = 1..)]
+    pub(crate) args: Vec<String>,
+
+    /// Search only these columns (repeatable; nested: emails.email)
+    #[arg(short = 'c', long = "column", value_name = "NAME")]
+    pub(crate) columns: Vec<String>,
+
+    /// Case-insensitive
+    #[arg(short = 'i', long)]
+    pub(crate) ignore_case: bool,
+
+    /// Stop after N matches
+    #[arg(short = 'n', long, value_name = "N")]
+    pub(crate) limit: Option<u64>,
+
+    /// The query is a regular expression
+    #[arg(long, conflicts_with_all = ["exact", "prefix"])]
+    pub(crate) regex: bool,
+
+    /// Whole-value match (uses statistics and bloom filters to skip row groups)
+    #[arg(long, conflicts_with = "prefix")]
+    pub(crate) exact: bool,
+
+    /// Prefix match (uses statistics to skip row groups)
+    #[arg(long)]
+    pub(crate) prefix: bool,
+
+    /// Keep results in file and row order (slower)
+    #[arg(long)]
+    pub(crate) ordered: bool,
+
+    /// Only search files matching this glob
+    #[arg(long, value_name = "GLOB")]
+    pub(crate) glob: Option<String>,
+
+    /// Write matches to a .csv, .jsonl or .parquet file
+    #[arg(short = 'o', long, value_name = "PATH")]
+    pub(crate) output: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SheetArgs {
+    /// Parquet file, or @N from history
+    #[arg(value_name = "PATH")]
+    pub(crate) input: String,
+
+    /// Values to put into the example queries
+    #[arg(value_name = "TERM")]
+    pub(crate) terms: Vec<String>,
+
+    /// Column to use in the examples
+    #[arg(short = 'c', long = "column", value_name = "NAME")]
+    pub(crate) column: Option<String>,
+
+    /// Copy the sheet to the clipboard
+    #[arg(long)]
+    pub(crate) copy: bool,
+
+    /// Write the sheet to a file
+    #[arg(short = 'o', long, value_name = "PATH")]
+    pub(crate) output: Option<PathBuf>,
+
+    /// Run the sheet with the `duckdb` executable on PATH
+    #[arg(long)]
+    pub(crate) run: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct TorrentArgs {
+    /// .torrent files or folders
+    #[arg(value_name = "PATH")]
+    pub(crate) inputs: Vec<String>,
+
+    /// Write the listing to a .csv or .jsonl file
+    #[arg(short = 'o', long, value_name = "PATH")]
+    pub(crate) output: Option<PathBuf>,
+
+    /// Include padding files
+    #[arg(long)]
+    pub(crate) padding: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct HistoryArgs {
+    /// Number of entries to show
+    #[arg(short = 'n', long, value_name = "N", default_value_t = 40)]
+    pub(crate) entries: usize,
+
+    /// Delete the history
+    #[arg(long)]
+    pub(crate) clear: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn search_takes_paths_then_query() {
+        let cli = Cli::try_parse_from(["sheen", "search", "./a", "./b", "x|y", "-i"]).unwrap();
+        let Command::Search(s) = cli.command else {
+            panic!("not search")
+        };
+        assert_eq!(s.args, ["./a", "./b", "x|y"]);
+        assert!(s.ignore_case);
+    }
+
+    #[test]
+    fn global_flags_after_subcommand() {
+        let cli = Cli::try_parse_from(["sheen", "schema", "x.parquet", "--silent", "-j"]).unwrap();
+        assert!(cli.global.silent && cli.global.jsonl);
+    }
+
+    #[test]
+    fn skip_lines_conflicts_with_preamble() {
+        let r = Cli::try_parse_from([
+            "sheen",
+            "convert",
+            "a.csv",
+            "--skip-lines",
+            "3",
+            "--preamble",
+            "none",
+        ]);
+        assert!(r.is_err());
+    }
+}

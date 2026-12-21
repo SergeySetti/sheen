@@ -1,0 +1,377 @@
+# sheen: implementation plan
+
+Status: draft, 2026-12-16. Source material: the Python drafts in `C:\stt\osint\scripts`. The
+target interface is in [README.md](../README.md).
+
+## 1. Decisions
+
+### License: `MIT OR Apache-2.0` (dual)
+
+This is the Rust ecosystem default: `clap`, `serde`, `rayon`, `regex` and most of the stack use it.
+
+- **Inbound (what we can depend on):** a permissive license puts no limits on what we depend on.
+  MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, Unlicense, MPL-2.0 and public domain (SQLite) can
+  all be bundled into a binary under either license.
+- **Outbound (who can depend on us):** anyone can use our crates, including proprietary projects,
+  Apache-2.0 projects, and GPLv2 projects. GPLv2 is the reason to offer MIT as well, because
+  Apache-2.0 alone is incompatible with GPLv2. Apache-2.0 adds an explicit patent grant for those
+  who want it.
+- **What we avoid in dependencies:** GPL, LGPL (static linking makes it awkward), AGPL, SSPL, and
+  "non-commercial" licenses. `cargo-deny` enforces this in CI with an allowlist in `deny.toml`.
+  Include `Unicode-3.0` (pulled in by `url`/`idna`) and `BSD-3-Clause` (`encoding_rs` data) in the
+  allowlist from day one, otherwise the first CI run fails.
+
+Files: `LICENSE-MIT`, `LICENSE-APACHE`, `license = "MIT OR Apache-2.0"` in every `Cargo.toml`.
+
+### DuckDB: allowed, and optional
+
+DuckDB is MIT-licensed, and so is the Rust crate `duckdb` (duckdb-rs). MIT is compatible with
+every license above, including our dual license, and with proprietary code. So the license is not
+a problem, and the question is not a silly one. The real question is engineering cost:
+
+| For linking DuckDB | Against linking DuckDB by default |
+|---|---|
+| A real SQL engine: `sheen sql "select ..."` over Parquet, CSV and JSON | `bundled` compiles DuckDB's C++ source: several extra minutes per clean build, on every CI OS |
+| Its CSV sniffer and JSON reader are very good | The binary grows by tens of MB |
+| `sheet --run` could run the generated SQL in place | `duckdb-rs` pins its own `arrow` version; if it differs from ours, there are two copies of arrow and batches can't pass between them without IPC |
+| | Extensions (`httpfs`, `spatial`) download at runtime, which goes against "one binary, works offline" |
+
+**Recommendation:**
+
+1. Core `sheen` does not link DuckDB. Everything in the README works with arrow-rs alone.
+2. `sheet` only *generates* DuckDB SQL text. That needs no dependency.
+3. `sheet --run` runs the sheet with a `duckdb` executable if one is on `PATH`. No linking needed.
+4. If an embedded SQL engine is wanted later, add it as a cargo feature `duckdb` (off by default)
+   with a `sheen sql` command, and pin `arrow` to the version `duckdb-rs` uses. Pure-Rust
+   alternatives to weigh then: DataFusion (Apache-2.0, same arrow-rs, no C++) or Polars (MIT).
+
+### CLI flag style: GNU (`--silent`), not single-dash long flags
+
+`clap` reads `-silent` as six short flags. Single-dash long flags would fight the parser and the
+habits of Rust CLI users. The README now uses `--silent`, `--jsonl`/`-j`, `--stats`, `--regex`,
+and so on.
+
+### Scope: which drafts become sheen
+
+| Draft | Becomes | Notes |
+|---|---|---|
+| `parquet_guru.py` | `analyze`, `schema`, `sheet`, `fix-utf8`, `history`, `@N` | Port the footer reader, path normalizer, encoding scan, CSV sniffer and sheet generator. Parquet footers via the `parquet` crate instead of a hand-written Thrift reader. |
+| `Show-Head.ps1` | `analyze` (encoding, EOL), `head` on text files | BOM, UTF-16 without BOM by NUL parity, strict UTF-8 cut at the last newline. |
+| `jsonl_to_parquet.py` | `convert -f jsonl` | `--source-key`, partitions by rows / memory, `.gz` input, resume sidecar. Stream `.gz` in memory; no temporary decompressed copy on disk. |
+| `process_novapost_records.py` | `convert -f json` | Concatenated (not newline-delimited) JSON objects, nested keys flattened to dotted names (`--flatten`). |
+| `pgcopy_to_parquet.py` | `convert -f pgcopy` | `\N`, backslash escapes, `\.` marker, wrong field count to `.rejects`. |
+| `sqlite_to_parquet.py` | `convert` from SQLite | Storage-class pass for types, `--all-text`, `--list`, `-t`, `-q`, read-only open, `.part` then rename. |
+| `mysqldump_person_to_sqlite.py` | `convert -f mysql` (later milestone) | Generalize: any table, column names from `CREATE TABLE` when present, multi-row `INSERT`. Writes Parquet directly, no SQLite step. |
+| `explore.py` | `head`, `schema`, `search` | Path expansion (dirs, globs on Windows). |
+| `linkedin.py` | `search` | Search inside nested `list<struct>` columns, e.g. `-c emails.email`. |
+| `search.py` + tutorial | archive inputs + `grep` | zip / tar / tgz members listed, searched and converted without unpacking. Per-phase time breakdown becomes `--stats`. |
+| `torrent_files_to_csv.py` | `torrent` | v1, v2, hybrid, skip padding files, CSV / JSONL, optional Mongo sink. |
+| `top_breaches_dataset_downloader.py` | not now | Network fetchers are a different kind of tool. Possible later as `sheen fetch hibp` behind a feature. |
+| `mac_asset_audit.py`, `string_without_string*.py` | out of scope | Not about data dumps. Keep them in the osint repo. |
+
+## 2. Workspace layout
+
+A cargo workspace, so that other projects can depend on single parts (for example only the
+Parquet footer reader or the torrent parser) without pulling in the CLI.
+
+```
+Cargo.toml                 workspace, shared [workspace.dependencies], lints, profile.release
+crates/
+  sheen-core/              paths, input expansion, decompression, encoding detection,
+                           Source/Sink traits, schema reconcile, progress sidecar, errors
+  sheen-formats/           sources: csv, tsv, jsonl, json, pgcopy, sqlite, mysql
+                           sinks: parquet, csv, jsonl, mongo (feature)
+  sheen-search/            parallel Parquet search, matchers, nested-column access
+  sheen-torrent/           bencode parser + torrent file listing (no other sheen deps)
+  sheen-cli/               the `sheen` binary: clap, logging, output modes, history, sheet
+tests/fixtures/            small sample files for every format and encoding
+docs/
+```
+
+Crate names on crates.io: `sheen-cli` (binary `sheen`), the rest as listed. Check the names are
+free before the first publish.
+
+### Dependencies
+
+All permissive. Each crate is added to `[workspace.dependencies]`, at its latest version, by the
+milestone that first uses it (M0 added only `clap`, `anyhow`, `thiserror`, `assert_cmd`,
+`predicates`). MSRV is 1.88, set by arrow-rs 60; raise it together with arrow.
+
+| Area | Crates | License |
+|---|---|---|
+| CLI, logging | `clap` (derive), `anyhow`, `thiserror`, `tracing`, `tracing-subscriber`, `indicatif`, `owo-colors` | MIT / Apache |
+| Columnar | `arrow`, `parquet` (features `zstd`, `snap`, `lz4`, `flate2`, `arrow`) | Apache-2.0 |
+| Parallelism | `rayon`, `crossbeam-channel` | MIT / Apache |
+| Encodings | `encoding_rs`, `chardetng`, `simdutf8` | MIT / Apache (+ BSD-3 data) |
+| Parsing | `csv-core`/`csv`, `serde_json`, `simd-json` (optional), `memchr` | MIT / Apache / Unlicense |
+| Search | `aho-corasick`, `regex`, `memchr` | MIT / Apache / Unlicense |
+| Compression | `flate2` (zlib-rs backend), `zstd`, `bzip2`, `liblzma` | MIT / Apache / BSD |
+| Archives | `zip`, `tar` | MIT / Apache |
+| SQLite | `rusqlite` (feature `bundled`) | MIT; SQLite is public domain |
+| Files, paths | `globset`, `walkdir`, `etcetera`, `tempfile`, `fs4` (file locks) | MIT / Apache / Unlicense |
+| Config, history | `serde`, `serde_yaml_ng` or `toml` | MIT / Apache |
+| Optional | `mongodb` (feature `mongo`, rustls only), `arboard` (feature `clipboard`) | Apache / MIT |
+| Hashing | `sha1`, `sha2` (torrent info-hash v1 / v2) | MIT / Apache |
+| Tests | `assert_cmd`, `predicates`, `insta`, `proptest`, `tempfile` | MIT / Apache |
+
+No OpenSSL anywhere: `mongodb` uses rustls. That avoids the usual Windows and macOS build pain.
+
+## 3. Core design
+
+### Traits
+
+```rust
+pub trait Source: Send {
+    fn name(&self) -> &'static str;
+    /// Arrow schema after inference (may be refined by later batches, see SchemaReconciler).
+    fn schema(&mut self) -> Result<SchemaRef>;
+    /// Next batch, or None at the end. Bad rows go to the RejectSink, not to an Err.
+    fn next_batch(&mut self) -> Result<Option<RecordBatch>>;
+    /// Where we are, for the resume sidecar.
+    fn position(&self) -> Position;
+}
+
+pub trait SourceFactory: Sync {
+    fn detect(&self, head: &Sniff) -> Confidence;          // magic bytes + content
+    fn open(&self, input: Input, opts: &SourceOpts) -> Result<Box<dyn Source>>;
+}
+
+pub trait Sink {
+    fn write(&mut self, batch: &RecordBatch) -> Result<()>;
+    fn finish(self: Box<Self>) -> Result<Summary>;
+}
+```
+
+A registry (`sheen-formats::registry()`) lists every `SourceFactory`; `detect` picks the
+highest confidence; `-f` overrides.
+
+### Input layer (sheen-core)
+
+1. **Path normalization** (port of `normalize_path`): local, `\\server\share\x`,
+   `//server/share/x`, `smb://server/share/x`, `file:///`. On Windows, `smb://` and `//` become UNC.
+   On Linux and macOS there is no built-in SMB client, so `smb://host/share/x` gives a clear error
+   that names the mount point to use (`/mnt/...`, `/Volumes/share/...`). No SMB client in sheen.
+2. **Expansion:** arguments, `-l list.txt`, stdin when it is not a terminal; folders are walked;
+   globs are expanded by sheen itself (PowerShell and cmd don't); `--glob` filters; duplicates are
+   removed; natural sort (`part_2` before `part_10`).
+3. **Containers:** `archive.zip`, `x.tar`, `x.tar.gz`, `x.tgz` expand to members. A member is
+   addressed as `archive.zip!/data/1.txt`. Zip members are read by seeking; tar is streamed in one
+   pass.
+4. **Decompression** by magic bytes, not extension: gzip (including multi-member, as written by
+   `pigz`), zstd, bzip2, xz.
+5. **Decoding:** sniff the first N MB (default 8): BOM, UTF-16 by NUL parity, UTF-8 validation
+   with `simdutf8` (byte offsets of the first K invalid sequences), else `chardetng` guess with a
+   confidence. The decoder runs on blocks cut at the last newline (for UTF-16, at a code unit
+   boundary). Invalid bytes become U+FFFD, and the count is reported.
+6. **Preamble and header detection** for delimited text (CSV, TSV, `;`, `|`), see below. Runs on
+   the decoded sample, after step 5, so it works the same inside `.gz` and archive members.
+
+### Preamble and header detection
+
+Dumps often start with junk before the real header: a list of URLs, blank lines, an ASCII-art
+banner with a site name or a Telegram link, `#` comments. Example: `docs/test.txt` has 23 such
+lines, then a TAB header with 76 columns on line 24, then data. Python's `csv.Sniffer` and most
+tools fail here: they take line 1 as the header and produce a one-column table.
+
+The rule that finds the data is **field-count stability**, not the look of the junk:
+
+1. Take the decoded sample (first 1,000 lines or 1 MiB, whichever is smaller). For each candidate
+   delimiter (`\t`, `,`, `;`, `|`), count fields per line with a quote-aware scan (`csv-core`).
+2. Find the earliest line `L` from which a run of lines share one field count `F ≥ 2`: at least
+   20 lines (or all remaining sample lines, if fewer), with at most 5 % deviating (bad rows exist
+   in real dumps). Blank lines inside the run don't count.
+3. Pick the delimiter whose run starts earliest and is longest; break ties by higher `F`, then by
+   the order above. Everything before line `L` is the **preamble**.
+4. **Is line `L` a header?** Score it against the rows below: fields non-empty and unique,
+   identifier-like (`user_id`, `E-mail`, `Дата`), none parse as number or date while the column
+   below does, the line is not repeated later. Score above a threshold: header. Otherwise no
+   header, and columns are named `col_1 ... col_F`.
+5. **Signals that only help, never decide:** blank lines, lines that start with `#`, `//`, `--`,
+   `;`, lines made mostly of `-=+|[]*~_` (banner boxes), lines that are only a URL. They raise the
+   confidence that the lines before `L` are a preamble, and they are what `analyze` names in its
+   report ("preamble: lines 1–23: 8 URLs, banner, blank").
+6. **Single-column files (`F = 1`):** field counts can't separate preamble from data, so only the
+   signals in step 5 are used, and only from the top of the file. `analyze` says so.
+
+After the data starts:
+
+- A line equal to the detected header is skipped and counted (concatenated dumps repeat it).
+- A line with the wrong field count goes to `.rejects`, as any bad row does. So a banner in the
+  middle or at the end of a file never breaks the conversion; the summary reports how many.
+- The preamble is kept as provenance: stored in the Parquet key-value metadata as
+  `sheen.preamble` (first 64 KiB), and shown by `schema` and `analyze`.
+- The byte offset where the data starts is recorded, so resume (see the pipeline) seeks past the
+  preamble too. The reader drops the preamble before blocks go to the parse workers, so block
+  cutting never sees it.
+
+**Overrides**, for when the guess is wrong (all also accepted by `analyze` to check a guess):
+`--skip-lines N` (exact, turns detection off), `--header-line N` (1-based), `--no-header`,
+`--comment '#'` (skip lines with this prefix anywhere in the file), `--preamble auto|none`
+(default `auto`). The `sheen convert ...` command that `analyze` prints always spells out the
+detected `--skip-lines` and `-d`, so a run is reproducible even if the heuristic changes later.
+
+**Related: null tokens.** While profiling columns for step 4, `analyze` also reports tokens that
+fill a large part of a column and look like markers (`\N`, `\Z`, `NULL`, `null`, `-`). It suggests
+`--null '\Z'` but does not apply it on its own; `\N` is already the default for `pgcopy`.
+
+### Conversion pipeline
+
+```
+reader thread ──► block channel ──► rayon parse workers ──► ordered batch channel ──► writer thread
+ (I/O, decompress,   (bounded,        (decode + parse to       (reorder by block       (ArrowWriter,
+  cut at newline)     backpressure)    arrow builders)          sequence number)        partitions, sidecar)
+```
+
+- Block size default 8 MiB; channel capacity bounds memory to about
+  `threads × block × 3 + one row group`.
+- Rows never cross blocks, because blocks are cut at a record boundary. For CSV with quoted
+  newlines, the cut uses a quote-aware scan (`csv-core` state). If a block ends inside quotes,
+  the reader carries the tail forward.
+- **Schema:** infer from the first batch (or `--infer-rows N`). Later batches go through
+  `SchemaReconciler`. Rows already written can't be given a new column later, so the rules are:
+  - single file output: types only widen (int → float → string); a column that first appears
+    later goes into `_extra` as a JSON string column, so no data is lost and the file stays valid;
+  - partitioned output: each new part may carry the wider schema, and the `.progress.json`
+    records the union schema.
+  - `--all-text` makes everything `Utf8`. That is the default for `pgcopy` and `mysql`, as in the
+    drafts.
+- **Rejects:** `<output>.rejects` gets `line_no<TAB>reason<TAB>raw line` for each bad row.
+- **Atomic output:** write `NAME.parquet.part`, fsync, rename. Never leave a half file under the
+  final name.
+- **Partitions:** `--partition-rows N` and/or `--partition-mem 4G`
+  (`RecordBatch::get_array_memory_size` of buffered batches). Names `<stem>_<n>.parquet`.
+- **Resume:** sidecar `<output>.progress.json` with: command fingerprint (hash of inputs + options
+  that change output), list of finished input files, for the current file the record count and, for
+  plain uncompressed files, the byte offset; next partition index; rows so far. On restart:
+  check the fingerprint, delete `.part` leftovers, seek (plain files) or re-read and skip records
+  (compressed, since gzip can't seek). The sidecar is deleted after a clean finish. File lock via
+  `fs4` so two runs can't share one sidecar.
+
+### Search (sheen-search)
+
+- Unit of work: (file, row group). Rayon over all of them. Results go to an ordered or unordered
+  sink (`--ordered` off by default for speed).
+- Read only the needed columns (projection). Default columns: all string columns, plus string
+  leaves inside lists and structs (`emails.email`).
+- Matchers: one `aho-corasick` automaton for `a|b|c` (with ASCII case folding for `-i`), `regex`
+  for `--regex`; `-i` with non-ASCII uses Unicode simple case folding on both sides.
+- Match on the raw bytes of the string array's value buffer first (one scan per page), then map
+  offsets back to rows. Much faster than per-row calls.
+- **Row-group pruning:** min/max statistics can't help a substring search. They help only for
+  `--exact` and `--prefix` modes, and bloom filters help `--exact`. So: substring and regex scan
+  everything; `--exact`/`--prefix` prune. (The README roadmap item is updated to say this.)
+- `-n limit` stops all workers through a shared atomic counter.
+- Outputs: table on terminal, CSV, JSONL, Parquet (adds `_file` and `_row` columns).
+
+### Other commands
+
+- `schema`: footer only (`ParquetMetaDataReader` reads the last 8 bytes, then the footer). Works
+  fast over SMB. Multiple files: one line each, `--filter`, `-j`.
+- `head`: first N rows from the first row group; text files go through the decoding layer.
+- `analyze`: per file, a report (format, encoding with confidence and bad-byte offsets, EOL, CSV
+  dialect, preamble lines and what they look like, header line, column count), and the exact `sheen convert ...` command to run next.
+  Parquet: schema, rows, row groups, codec. SQLite: tables, declared and real types.
+- `sheet`: port the section generator (`like`, `regex`, `multi`, ...) using real column names.
+  `--copy` (feature `clipboard`), `-o`, `--run` (needs `duckdb` on PATH).
+- `history`: JSON file in the platform data directory, last 40 entries; `@N` is resolved wherever a
+  path is accepted.
+- `torrent`: own bencode parser (about 150 lines, fuzz-tested), info-hash v1 (SHA-1 of the raw
+  `info` bytes) and v2 (SHA-256), files with sizes, magnet link.
+- Mongo sink (feature `mongo`): upsert with a unique index, as in the torrent and guru drafts.
+  Reads `MONGO_URI` from the environment or `.env`.
+
+### Output modes and logging
+
+- stdout carries results only; logs, banner and progress go to stderr. So piping always works.
+- `--silent`: results only. `-j`: JSON Lines results. `--stats`: live progress and, at the end, the
+  per-phase time breakdown (read, decompress, decode, parse, write).
+- Exit codes: 0 ok, 1 error, 2 finished with rejects (with `--fail-on-rejects`), 3 nothing matched
+  (search, like `grep`).
+
+## 4. Cross-platform (Ubuntu, macOS, Windows)
+
+macOS can't be tested locally, so CI does it. GitHub Actions has macOS runners (Apple Silicon);
+they are free for public repositories.
+
+**CI matrix** (`.github/workflows/ci.yml`), every push and PR:
+
+| Runner | Targets | Jobs |
+|---|---|---|
+| `ubuntu-latest` | `x86_64-unknown-linux-gnu` | fmt, clippy `-D warnings`, test, `cargo deny check`, MSRV build |
+| `windows-latest` | `x86_64-pc-windows-msvc` | clippy, test |
+| `macos-latest` | `aarch64-apple-darwin` | clippy, test |
+
+Release workflow (on tag): build with `cargo-dist` (or a plain matrix) for Linux x86_64 (musl, so
+one binary runs on any distro), Linux aarch64, Windows x86_64, macOS aarch64 and x86_64. Attach
+archives and SHA-256 sums.
+
+**Things that differ by OS, and how sheen handles them:**
+
+- **Paths:** use `Path`/`PathBuf`, never string concatenation. UNC and `\\?\` long paths on
+  Windows (`dunce` to show them without the `\\?\` prefix). Tests use `tempfile`, never hardcoded
+  `/tmp` or `C:\`.
+- **Globs:** sheen expands them itself, since PowerShell and cmd don't.
+- **Line endings:** add `.gitattributes` with `tests/fixtures/** -text`, so git never rewrites
+  CRLF fixtures, and test both CRLF and LF inputs on every OS.
+- **Case sensitivity:** macOS and Windows file systems are usually case-insensitive. Deduplicate
+  inputs by canonical path, not by string.
+- **Config and data dirs:** `etcetera` with the XDG strategy on all three, so the README's
+  `~/.config/sheen/config.yaml` is true everywhere; on Windows `%APPDATA%\sheen`. Document both.
+- **Terminal:** `indicatif` and colors work on Windows 10+. Turn colors off when not a TTY or when
+  `NO_COLOR` is set.
+- **Clipboard:** `arboard` needs X11 or Wayland on Linux. Behind the `clipboard` feature, and a
+  failure only warns.
+- **C code:** `rusqlite` bundled, `zstd-sys`, `bzip2-sys` need a C compiler. All three runners have
+  one. No C++ (a reason to keep DuckDB optional).
+- **macOS Gatekeeper:** an unsigned binary downloaded with a browser is quarantined. Options:
+  install via a Homebrew tap or `cargo install` (neither quarantines), or document
+  `xattr -d com.apple.quarantine sheen`. Signing and notarization need a paid Apple developer
+  account; decide before 1.0.
+- **Memory mapping:** don't mmap. Files on network shares can change or vanish under a map and
+  crash the process. Buffered reads with large blocks are fast enough.
+
+## 5. Milestones
+
+Each milestone ends with green CI on all three OSes.
+
+| # | Milestone | Content | Done when |
+|---|---|---|---|
+| M0 | Scaffold | Workspace, both license files, `deny.toml`, CI matrix, `.gitattributes`, commit `Cargo.lock` (remove it from `.gitignore`: this is a binary), `rust-toolchain.toml`, MSRV, clap skeleton with all subcommands returning "not implemented" | `sheen --help` builds and tests pass on 3 OSes |
+| M1 | Input + encoding | Path normalization, expansion, decompression, sniffing, decoder, `fix-utf8`, `analyze` for text files | Parity with `parquet_guru.py analyze` / `to-utf8` and `Show-Head.ps1` on fixtures (UTF-8, BOM, UTF-16 LE/BE, cp1251, koi8-r, broken bytes) |
+| M2 | Parquet read | `schema`, `head`, `analyze` for Parquet and SQLite | Footer-only read verified (byte counter in tests) |
+| M3 | Convert, part 1 | Pipeline, Parquet sink, rejects, atomic write; sources csv/tsv (with preamble and header detection), jsonl, pgcopy | Same row counts and values as the Python drafts on fixtures; every preamble fixture detects the right header line; 10 GB generated file converts in bounded memory |
+| M4 | Convert, part 2 | json (array and concatenated), `--source-key`, `--flatten`, sqlite source, partitions, resume | Kill-and-rerun test produces identical output to an uninterrupted run |
+| M5 | Search | Parallel row-group search, nested columns, outputs, `--exact`/`--prefix` pruning | Faster than the DuckDB `linkedin.py` approach on the same data (benchmark recorded in `docs/`) |
+| M6 | Sheet + history | Port of the sheet generator, `history`, `@N`, `--copy`, `--run` | Snapshot tests (`insta`) of sheets for fixture files |
+| M7 | Containers + torrent | zip/tar members, `grep` on text/archives, `torrent` | Parity with `search.py` and `torrent_files_to_csv.py` |
+| M8 | Extras | `mysql` source, Mongo sink, config file | — |
+| M9 | Release | `cargo-dist`, crates.io publish, Homebrew tap, README install section | Binaries for 5 targets on the Releases page |
+
+## 6. Testing
+
+- **Fixtures:** small files for every format × encoding × line ending, plus broken ones (bad
+  bytes, wrong field counts, truncated gzip, unclosed quotes). Preamble fixtures: URL list +
+  banner + TAB header (shaped like `docs/test.txt`, with made-up values, not the real rows), `#`
+  comments, a banner line that contains the delimiter, no header at all, a repeated header in
+  the middle, a trailing banner, a single-column file. Generated by a script in
+  `tests/gen/`, committed (small) so CI doesn't need Python.
+- **Parity:** for M1–M7, run the Python draft and sheen on the same fixture and compare outputs
+  (row counts, values, schemas). Run locally only; the expected outputs are committed.
+- **Property tests (`proptest`):** pgcopy escaping round-trip, MySQL tuple tokenizer, bencode,
+  block cutting never splits a record, decoder never panics on random bytes, random junk lines
+  prepended to a valid CSV never change the detected header line or delimiter.
+- **Fuzzing (`cargo-fuzz`, Linux only):** bencode, MySQL tokenizer, CSV block cutter.
+- **Large-file test:** generate ~10 GB, check peak RSS stays under a limit. Run nightly, not on
+  every push.
+- **CLI tests:** `assert_cmd` for exit codes, stdout vs stderr, `--silent`, `-j`.
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| arrow-rs releases a breaking version every few months | Pin in `[workspace.dependencies]`; upgrade in one PR |
+| JSON with drifting types across hundreds of GB | `_extra` column and widening rules; `--all-text` as escape hatch; report schema changes in the summary |
+| Resume of compressed input is a re-read, which is slow | Report it; recommend `--partition-rows` so less work is lost |
+| Encoding guesses are wrong on short or mixed samples | Show the confidence; `--from` overrides; `analyze --full` scans all bytes |
+| Preamble heuristic picks the wrong line (e.g. a banner of 20+ lines with commas) | Run length and type profile, not one signal; `analyze` shows the guess and its reasons; `--skip-lines`/`--header-line` override; the printed command pins the guess |
+| No local macOS | CI on macOS runners for every PR; release builds made there too |
