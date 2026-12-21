@@ -177,9 +177,13 @@ The rule that finds the data is **field-count stability**, not the look of the j
 
 1. Take the decoded sample (first 1,000 lines or 1 MiB, whichever is smaller). For each candidate
    delimiter (`\t`, `,`, `;`, `|`), count fields per line with a quote-aware scan (`csv-core`).
-2. Find the earliest line `L` from which a run of lines share one field count `F ≥ 2`: at least
-   20 lines (or all remaining sample lines, if fewer), with at most 5 % deviating (bad rows exist
-   in real dumps). Blank lines inside the run don't count.
+2. Find the earliest line `L` from which a run of lines share one field count `F ≥ 2`: of the
+   40 lines from `L` (or all remaining sample lines, if fewer, but at least 2), at most 25 % may
+   deviate. Bad rows exist in real dumps: in `docs/test.txt` about 10 % of the lines are rows
+   broken in two by an unquoted line break inside a field (a line with 26 fields followed by one
+   with 51, for 76 columns), so a tight limit (5 % of 20, tried first) misses the real header.
+   Blank lines inside the run don't count. `analyze` reports such broken rows: two neighbouring
+   lines whose field counts add up to `F + 1`.
 3. Pick the delimiter whose run starts earliest and is longest; break ties by higher `F`, then by
    the order above. Everything before line `L` is the **preamble**.
 4. **Is line `L` a header?** Score it against the rows below: fields non-empty and unique,
@@ -346,6 +350,11 @@ Each milestone ends with green CI on all three OSes.
 | M7 | Containers + torrent | zip/tar members, `grep` on text/archives, `torrent` | Parity with `search.py` and `torrent_files_to_csv.py` |
 | M8 | Extras | `mysql` source, Mongo sink, config file | — |
 | M9 | Release | `cargo-dist`, crates.io publish, Homebrew tap, README install section | Binaries for 5 targets on the Releases page |
+
+### 5.1 Between milestones additions
+
+* [ ] sheen head - First N rows not only for Parquet, but also for text files (CSV, TSV, JSONL, JSON, pgcopy, SQLite).
+* [ ] Heuristics for workarounds if input containing comments in first N lines. Not a separate command, but a subroutine on header detection and automatic fix/inform. Usually it is a CSV file with a banner
 
 ## 6. Testing
 
