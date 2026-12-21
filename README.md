@@ -58,7 +58,7 @@ and tell you exactly what it found.
 | `fix-utf8` | Stream a text file into a clean UTF-8 copy, transcoding from a detected or given code page (`--from cp1251`). |
 | `schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. SQLite: tables and declared types. Has `--filter` and `-j`. |
 | `head`     | First N rows of a Parquet file or SQLite table (`--table`), or first N lines of a text file in any encoding, compressed or not. |
-| `search`   | Substring, `a\|b` OR, or `--regex` search across many Parquet files, folders and globs. Supports `-c column`, `-i`, `-n limit`, and output to CSV, Parquet or JSONL. Runs in parallel over row groups. |
+| `search`   | Substring, `a\|b` OR, `--exact`, `--prefix` or `--regex` search across many Parquet files, folders and globs, in parallel over row groups. Searches every text column by default, nested ones too; `-c emails.email` reaches into lists of structs. `-i`, `-n limit`, `--ordered`. Each match comes with `_file` and `_row`, as a table, `-j` JSON Lines, or `-o` CSV, JSON Lines or Parquet. `--exact` and `--prefix` skip row groups by statistics and bloom filters. Exit code 3 when nothing matched. |
 | `sheet`    | A ready-to-paste DuckDB SQL cheat sheet made for one specific Parquet file and its real column names, with sections like `like`, `regex` and `multi`. |
 | `torrent`  | List the files inside `.torrent` files (v1 and v2) as CSV or JSONL, with info-hash and sizes. |
 | `history`  | Past analyses, newest first. `@N` reopens one anywhere a path is expected: `sheen sheet @1`. |
@@ -96,6 +96,9 @@ sheen fix-utf8 legacy.csv --from cp1251 -o legacy.utf8.csv
 
 # Search across a folder; quote the query because of the pipe
 sheen search ./parquet "@gmail.com|@ukr.net" -i -c email -n 1000 -o hits.csv
+
+# An address inside a list<struct> column, case-insensitive whole-value match
+sheen search ./linkedin "syhra@tqtc.ca" -c emails.email --exact -i -o matches.parquet
 
 # Piping
 cat files.txt | sheen schema --silent -j | jq .columns
@@ -174,7 +177,7 @@ Prebuilt binaries for Windows, Linux and macOS will be on the Releases page.
 - [x] `convert`: json / sqlite sources, `--flatten`, partitions, resume
 - [ ] `fix-utf8`
 - [ ] `schema` and `head` (footer-only reader)
-- [ ] `search`: parallel over row groups; statistics pruning for `--exact` / `--prefix`
+- [x] `search`: parallel over row groups; statistics pruning for `--exact` / `--prefix`
 - [ ] `sheet`: DuckDB cheat sheets
 - [ ] `torrent`
 - [ ] `history` and `@N`

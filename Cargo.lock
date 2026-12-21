@@ -1386,7 +1386,14 @@ dependencies = [
 name = "sheen-search"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
+ "arrow",
+ "crossbeam-channel",
+ "parquet",
+ "regex",
  "sheen-core",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]
