@@ -31,4 +31,6 @@ jobs:
           sed -i.bak "s/^version = \".*\"/version = \"$version\"/" Cargo.toml
           cargo binstall sheen-cli --manifest-path crates/sheen-cli/Cargo.toml \
             --strategies crate-meta-data --no-confirm --install-path "$PWD/installed"
-          installed/sheen --version | tee /dev/stderr | grep -qx "sheen $version"
+          got=$(installed/sheen --version | tr -d '\r')
+          echo "$got"
+          test "$got" = "sheen $version"
