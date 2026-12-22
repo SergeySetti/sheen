@@ -349,7 +349,7 @@ Each milestone ends with green CI on all three OSes.
 | M5 | Search | Parallel row-group search, nested columns, outputs, `--exact`/`--prefix` pruning | Faster than the DuckDB `linkedin.py` approach on the same data (benchmark recorded in `docs/`) |
 | M6 | Sheet + history | Port of the sheet generator, `history`, `@N`, `--copy`, `--run` | Snapshot tests (`insta`) of sheets for fixture files |
 | M7 | Containers + torrent | zip/tar members, `grep` on text/archives, `torrent` | Parity with `search.py` and `torrent_files_to_csv.py` |
-| M8 | Extras | `mysql` source, Mongo sink, config file | — |
+| M8 | Extras | `mysql` source, Mongo sink, config file, `indicatif` progress bars (instead of the hand-written status line in `ui.rs`) | — |
 | M9 | Release | `cargo-dist`, crates.io publish, Homebrew tap, README install section | Binaries for 5 targets on the Releases page |
 
 ### 5.1 Between milestones additions
