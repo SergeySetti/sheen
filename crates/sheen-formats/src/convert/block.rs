@@ -14,6 +14,7 @@ use sheen_core::decode::Decoder;
 use sheen_core::{Error, Result};
 
 use super::TextInput;
+use super::csv::{Quoted, quoted_end};
 
 /// A piece of decoded text that starts and ends on a record boundary.
 #[derive(Debug)]
@@ -37,7 +38,11 @@ pub(crate) enum Cut {
     /// At any line feed.
     Lines,
     /// At a line feed outside a quoted field.
-    Quoted { delimiter: u8, quote: u8 },
+    Quoted {
+        delimiter: u8,
+        quote: u8,
+        columns: usize,
+    },
     /// After a whole JSON value (rewritten to one per line).
     Json,
 }
@@ -344,46 +349,33 @@ impl JsonSplit {
 /// The end (just past the line feed) of the last complete record in `text`, which starts on
 /// a record boundary.
 fn last_boundary(text: &[u8], cut: Cut) -> Option<usize> {
-    let (delimiter, quote) = match cut {
+    let (delimiter, quote, columns) = match cut {
         Cut::Lines | Cut::Json => return memchr::memrchr(b'\n', text).map(|i| i + 1),
-        Cut::Quoted { delimiter, quote } => (delimiter, quote),
+        Cut::Quoted {
+            delimiter,
+            quote,
+            columns,
+        } => (delimiter, quote, columns),
     };
-    #[derive(Clone, Copy, PartialEq)]
-    enum S {
-        Start,
-        Field,
-        Quoted,
-        AfterQuote,
-    }
-    let mut s = S::Start;
     let mut last = None;
     let mut i = 0;
-    while i < text.len() {
-        let b = text[i];
-        match s {
-            S::Quoted => {
-                // Jump to the next quote.
-                match memchr::memchr(quote, &text[i..]) {
-                    Some(k) => {
-                        i += k + 1;
-                        s = S::AfterQuote;
-                    }
-                    None => return last,
-                }
-                continue;
+    loop {
+        // At the start of a field.
+        if text.get(i) == Some(&quote) {
+            match quoted_end(text, i, Some(delimiter), quote, columns, false) {
+                Quoted::Closed(j) => i = j + 1,
+                Quoted::Stray => {}
+                Quoted::More => return last,
             }
-            S::Start if b == quote => s = S::Quoted,
-            S::AfterQuote if b == quote => s = S::Quoted,
-            _ if b == delimiter => s = S::Start,
-            _ if b == b'\n' => {
-                s = S::Start;
-                last = Some(i + 1);
-            }
-            _ => s = S::Field,
         }
-        i += 1;
+        match memchr::memchr3(delimiter, b'\n', b'\r', &text[i..]) {
+            Some(k) => i += k + 1,
+            None => return last,
+        }
+        if text[i - 1] == b'\n' {
+            last = Some(i);
+        }
     }
-    last
 }
 
 #[cfg(test)]
@@ -393,6 +385,7 @@ mod tests {
     const Q: Cut = Cut::Quoted {
         delimiter: b',',
         quote: b'"',
+        columns: 2,
     };
 
     #[test]
@@ -498,5 +491,71 @@ mod tests {
     #[test]
     fn skip_past_the_end() {
         assert!(blocks(b"a\nb\n", 5, Cut::Lines, 1024).is_empty());
+    }
+
+    /// However the text is cut into blocks, dirty quotes are read the same way.
+    #[test]
+    fn dirty_quotes_dont_depend_on_blocks() {
+        use crate::convert::csv::{Counts, Delimited};
+        let d = Delimited {
+            delimiter: Some(b','),
+            quote: Some(b'"'),
+            columns: 3,
+            header: None,
+            comment: None,
+            nulls: vec![],
+        };
+        let parse = |text: &str, out: &mut Vec<Vec<Option<String>>>| {
+            d.records(text, &mut Counts::default(), &mut |_, _, f| {
+                out.push(
+                    f.iter()
+                        .map(|v| v.as_ref().map(ToString::to_string))
+                        .collect(),
+                );
+            });
+        };
+        let cut = Cut::Quoted {
+            delimiter: b',',
+            quote: b'"',
+            columns: 3,
+        };
+        const LINES: [&str; 10] = [
+            "1,\"open,b\n",
+            "1,b,\"open\n",
+            "\"a\" b,c,d\n",
+            "1,24\",x\n",
+            "1,x,24\"\n",
+            "1,\"two\nlines, here\",x\n",
+            "\"q\"\"q\",\"\",\"z\" \n",
+            "junk\n",
+            "\n",
+            "1,2,3,4\r\n",
+        ];
+        let mut seed = 3u64;
+        let mut rnd = |n: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(12345);
+            (seed >> 33) as usize % n
+        };
+        for _ in 0..300 {
+            let mut text = String::new();
+            for _ in 0..rnd(150) {
+                text += if rnd(4) == 0 {
+                    LINES[rnd(10)]
+                } else {
+                    "7,x,y\n"
+                };
+            }
+            let mut want = Vec::new();
+            parse(&text, &mut want);
+            for size in [1, 40, 333] {
+                let mut got = Vec::new();
+                for b in blocks(text.as_bytes(), 0, cut, size) {
+                    parse(&b.text, &mut got);
+                }
+                assert_eq!(got, want, "size {size}: {text:?}");
+            }
+        }
     }
 }

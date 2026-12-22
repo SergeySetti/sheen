@@ -604,17 +604,13 @@ fn validate_utf8(data: &[u8], base: u64, st: &mut TextScan) {
         return;
     }
     let mut pos = 0;
-    while pos < data.len() {
-        let rest = &data[pos..];
-        // Stops at the first invalid sequence.
-        let Err(e) = simdutf8::compat::from_utf8(rest) else {
-            st.multibyte += count_leads(rest);
-            return;
-        };
-        let valid = e.valid_up_to();
-        st.multibyte += count_leads(&rest[..valid]);
-        let bad_at = pos + valid;
-        let bad_len = e.error_len().unwrap_or(rest.len() - valid);
+    for c in data.utf8_chunks() {
+        st.multibyte += count_leads(c.valid().as_bytes());
+        let bad_at = pos + c.valid().len();
+        pos = bad_at + c.invalid().len();
+        if c.invalid().is_empty() {
+            break;
+        }
         if st.first_invalid.is_none() {
             st.first_invalid = Some(base + bad_at as u64);
             let from = bad_at.saturating_sub(24);
@@ -622,7 +618,6 @@ fn validate_utf8(data: &[u8], base: u64, st: &mut TextScan) {
             st.invalid_context = Some(escape_bytes(&data[from..to]));
         }
         st.invalid += 1;
-        pos = bad_at + bad_len;
     }
 }
 

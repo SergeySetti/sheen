@@ -586,3 +586,16 @@ Choices made on the way:
 - MongoDB: the `update` command instead of the driver's bulk write, which needs MongoDB 8. Error
   messages never show the address. `webpki-roots`, which the driver's TLS needs, has a
   permissive data license (CDLA-Permissive-2.0); `deny.toml` allows it for that crate only.
+
+### 5.8 Dirty data notes
+
+`tests/gen/gen_dirty.py` writes one very dirty file (see `docs/LOCAL_TESTS.md`) and a list of what
+is in it; `tests/gen/check_dirty.py` compares a conversion with that list. On 2026-12-22 a 10 GB file
+(247.2 M rows, windows-1251) came out exactly right, also after a kill and `--resume`. It found
+these errors, all fixed:
+
+- A quote that opens a field and never closes swallowed every row up to the next quote. A quote
+  now counts as one only if its closing quote ends the field and the lines in between are not
+  rows themselves (`quoted_end` in `convert/csv.rs`). `"Acme" ltd` therefore keeps its quotes.
+- Junk right below the header made the header part of the preamble, and rows next to it.
+- `analyze --full` on a code page took 4.5 minutes for 10 GB; now 1.7.
