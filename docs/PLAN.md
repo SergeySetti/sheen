@@ -61,7 +61,7 @@ and so on.
 | `process_novapost_records.py` | `convert -f json` | Concatenated (not newline-delimited) JSON objects, nested keys flattened to dotted names (`--flatten`). |
 | `pgcopy_to_parquet.py` | `convert -f pgcopy` | `\N`, backslash escapes, `\.` marker, wrong field count to `.rejects`. |
 | `sqlite_to_parquet.py` | `convert` from SQLite | Storage-class pass for types, `--all-text`, `--list`, `-t`, `-q`, read-only open, `.part` then rename. |
-| `mysqldump_person_to_sqlite.py` | `convert -f mysql` (later milestone) | Generalize: any table, column names from `CREATE TABLE` when present, multi-row `INSERT`. Writes Parquet directly, no SQLite step. |
+| `mysqldump_person_to_sqlite.py` | `convert -f mysql` (M8) | Generalize: any table, column names from `CREATE TABLE` when present, multi-row `INSERT`. Writes Parquet directly, no SQLite step. |
 | `explore.py` | `head`, `schema`, `search` | Path expansion (dirs, globs on Windows). |
 | `linkedin.py` | `search` | Search inside nested `list<struct>` columns, e.g. `-c emails.email`. |
 | `search.py` + tutorial | archive inputs + `ls` and `grep` | zip / tar / tgz members listed, searched and converted without unpacking. Per-phase time breakdown becomes `--stats`. |
@@ -238,8 +238,8 @@ reader thread ──► block channel ──► rayon parse workers ──► or
     later goes into `_extra` as a JSON string column, so no data is lost and the file stays valid;
   - partitioned output: each new part may carry the wider schema, and the `.progress.json`
     records the union schema.
-  - `--all-text` makes everything `Utf8`. That is the default for `pgcopy` and `mysql`, as in the
-    drafts.
+  - `--all-text` makes everything `Utf8`. That is the default for `pgcopy`, as in the
+    draft; `mysql` takes its types from `CREATE TABLE` (§5.7).
 - **Rejects:** `<output>.rejects` gets `line_no<TAB>reason<TAB>raw line` for each bad row.
 - **Atomic output:** write `NAME.parquet.part`, fsync, rename. Never leave a half file under the
   final name.
@@ -349,7 +349,7 @@ Each milestone ends with green CI on all three OSes.
 | M5 | Search | Parallel row-group search, nested columns, outputs, `--exact`/`--prefix` pruning | Faster than the DuckDB `linkedin.py` approach on the same data (benchmark recorded in `docs/`) |
 | M6 | Sheet + history | Port of the sheet generator, `history`, `@N`, `--copy`, `--run` | Snapshot tests (`insta`) of sheets for fixture files |
 | M7 | Containers + torrent | zip/tar members, `grep` on text/archives, `torrent` | Parity with `search.py` and `torrent_files_to_csv.py` |
-| M8 | Extras | `mysql` source, Mongo sink, config file | — |
+| M8 | Extras | `mysql` source, Mongo sink, config file, `indicatif` progress bars (instead of the hand-written status line in `ui.rs`) | — |
 | M9 | Release | `cargo-dist`, crates.io publish, Homebrew tap, README install section | Binaries for 5 targets on the Releases page |
 
 ### 5.1 Between milestones additions
@@ -558,3 +558,31 @@ Choices made on the way:
 - `ls` was not planned: `search.py list` needed a place.
 - `torrent` computes the magnet link (the draft asked for it as an option) and adds
   `info_hash_v2`, which hybrid torrents have besides the v1 hash.
+
+### 5.7 M8 notes
+
+As measured on 2026-12-22 (Windows, 24 threads, release build): a generated 2 GB dump (20.6 M
+rows) converts in 5.8 s with a peak working set of 599 MiB. `crates/sheen-cli/tests/m8.rs` compares
+every value with what `mysqldump_person_to_sqlite.py` makes of the same dump
+(`tests/gen/gen_m8.py`, `tests/gen/parity_m8.py`). The MongoDB sink is tested against a real
+server in CI.
+
+Choices made on the way:
+
+- MySQL: one pass writes all tables. The reader splits statements and hands whole tuples to the
+  workers, one block per table; each table has its own writer. Statements other than `USE`,
+  `CREATE TABLE`, `INSERT` and `REPLACE` are stepped over, and so are `DELIMITER` sections, whose
+  `INSERT`s are the code of triggers.
+- Types come from `CREATE TABLE`, not all text as planned: the dump says what they are.
+  `BIGINT UNSIGNED` is `UInt64`; `DECIMAL` of up to 15 digits is `Float64`, a longer one text;
+  `ZEROFILL` is text, for the zeros; dates are text, since MySQL allows `0000-00-00`. A value
+  that doesn't fit sends its row to `.rejects`; `--all-text` keeps everything.
+- `--resume` doesn't work for MySQL dumps: the sidecar describes one output, and here one pass
+  writes many.
+- Config: values become clap's default values, so the command line wins and both are checked by
+  the same rules. Unknown keys are errors.
+- Progress bars show only when stderr is a terminal, and for `search` and `grep` only when the
+  results go elsewhere.
+- MongoDB: the `update` command instead of the driver's bulk write, which needs MongoDB 8. Error
+  messages never show the address. `webpki-roots`, which the driver's TLS needs, has a
+  permissive data license (CDLA-Permissive-2.0); `deny.toml` allows it for that crate only.

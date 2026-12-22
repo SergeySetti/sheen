@@ -45,6 +45,33 @@ pub(crate) struct GlobalOpts {
     /// Worker threads (default: number of CPUs)
     #[arg(short = 't', long, value_name = "N", global = true)]
     pub(crate) threads: Option<usize>,
+
+    /// Ignore the config file
+    #[arg(long, global = true)]
+    pub(crate) no_config: bool,
+}
+
+/// Where results are saved in MongoDB.
+#[cfg(feature = "mongo")]
+#[derive(Debug, Args)]
+#[command(next_help_heading = "MongoDB")]
+pub(crate) struct MongoArgs {
+    /// Also save the results to this database; what is there already isn't added twice
+    #[arg(long, value_name = "NAME")]
+    pub(crate) mongo_db: Option<String>,
+
+    /// Collection (default: torrent_files or parquet_files)
+    #[arg(long, value_name = "NAME", requires = "mongo_db")]
+    pub(crate) mongo_collection: Option<String>,
+
+    /// Server (default: MONGO_URI from the environment or .env, else the local one)
+    #[arg(
+        long,
+        value_name = "URI",
+        requires = "mongo_db",
+        hide_default_value = true
+    )]
+    pub(crate) mongo_uri: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -139,6 +166,10 @@ pub(crate) struct AnalyzeArgs {
 
     #[command(flatten)]
     pub(crate) text: TextOpts,
+
+    #[cfg(feature = "mongo")]
+    #[command(flatten)]
+    pub(crate) mongo: MongoArgs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -199,7 +230,7 @@ pub(crate) struct ConvertArgs {
     #[arg(long)]
     pub(crate) flatten: bool,
 
-    /// SQLite: convert only this table or view (repeatable; default: every table)
+    /// SQLite, MySQL dump: convert only this table (repeatable; default: every table)
     #[arg(long, value_name = "NAME", conflicts_with = "query")]
     pub(crate) table: Vec<String>,
 
@@ -207,7 +238,7 @@ pub(crate) struct ConvertArgs {
     #[arg(short = 'q', long, value_name = "SQL")]
     pub(crate) query: Option<String>,
 
-    /// SQLite: list tables and exit
+    /// SQLite, MySQL dump: list tables and exit
     #[arg(long)]
     pub(crate) list_tables: bool,
 
@@ -469,6 +500,10 @@ pub(crate) struct TorrentArgs {
     /// Overwrite an existing output
     #[arg(long)]
     pub(crate) force: bool,
+
+    #[cfg(feature = "mongo")]
+    #[command(flatten)]
+    pub(crate) mongo: MongoArgs,
 }
 
 #[derive(Debug, Args)]

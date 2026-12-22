@@ -1,14 +1,14 @@
 # sheen
 
 **Put a shine on raw data dumps.** `sheen` is a fast, single-binary CLI written in Rust. It turns messy
-data dumps (CSV, TSV, JSON, JSONL, PostgreSQL `COPY`, SQLite, gzipped or not, in any encoding) into
-clean Parquet, then lets you inspect and search them.
+data dumps (CSV, TSV, JSON, JSONL, PostgreSQL `COPY`, MySQL dumps, SQLite, gzipped or not, in any
+encoding) into clean Parquet, then lets you inspect and search them.
 
 One tool, many subcommands: pipe-friendly, quiet when asked, JSON when asked, fast by default.
 Each format is plain Rust code behind a small trait.
 
-> Status: M7. Every command works, and archives are inputs like any other file. Next are more
-> sources, a MongoDB sink and the config file. See [docs/PLAN.md](docs/PLAN.md).
+> Status: M8. Every command and source works, with a config file and an optional MongoDB sink. Next
+> is the first release. See [docs/PLAN.md](docs/PLAN.md).
 
 ```
        __
@@ -20,7 +20,7 @@ Each format is plain Rust code behind a small trait.
 [INF] Encoding: cp1251 (confident), 3 invalid bytes at 0x1F2A0, 0x88123B0, 0x1A0000F1
 [INF] Format: csv, delimiter ';', header yes, 14 columns
 [INF] Writing dump.parquet (zstd)
-[####################] 412,883,120 rows  1.8 GB/s  00:51
+[############>-----------]  52%  47.42 GiB / 91.20 GiB  214,699,222 rows  1.71 GiB/s  27s, 25s left
 ```
 
 ## Why
@@ -54,7 +54,7 @@ and tell you exactly what it found.
 | `sheen`&nbsp;command | What it does |
 |:--|:--|
 | `analyze`  | Check files: encoding (BOM, invalid UTF-8 with byte offsets, code-page guess), format, CSV dialect. Prints the exact `sheen convert` command to run next. Parquet: schema from the footer only. SQLite: tables and declared types. |
-| `convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite`. Skips junk lines before the header, streams in bounded memory, writes `NAME.parquet.part` and renames it when done. Rows with the wrong field count (or a value that doesn't fit the column type) go to `NAME.parquet.rejects` with their line number; JSON values that don't fit go to an `_extra` column. JSON arrays and concatenated objects too; `--flatten` turns nested objects into `a.b.c` columns. SQLite: every table (or `--table`, `-q`), typed by the values actually stored. `--partition-rows` / `--partition-mem` write `NAME_0.parquet`, `NAME_1.parquet`, …; after an interruption `--resume` continues and gives the same files as an uninterrupted run. |
+| `convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite\|mysql`. Skips junk lines before the header, streams in bounded memory, writes `NAME.parquet.part` and renames it when done. Rows with the wrong field count (or a value that doesn't fit the column type) go to `NAME.parquet.rejects` with their line number; JSON values that don't fit go to an `_extra` column. JSON arrays and concatenated objects too; `--flatten` turns nested objects into `a.b.c` columns. SQLite: every table (or `--table`, `-q`), typed by the values actually stored. MySQL dumps (`mysqldump`, phpMyAdmin): every table in one pass, typed by its `CREATE TABLE`. `--partition-rows` / `--partition-mem` write `NAME_0.parquet`, `NAME_1.parquet`, …; after an interruption `--resume` continues and gives the same files as an uninterrupted run. |
 | `fix-utf8` | Stream a text file into a clean UTF-8 copy, transcoding from a detected or given code page (`--from cp1251`). |
 | `schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. SQLite: tables and declared types. Has `--filter` and `-j`. |
 | `head`     | First N rows of a Parquet file or SQLite table (`--table`), or first N lines of a text file in any encoding, compressed or not. |
@@ -93,6 +93,10 @@ sheen convert app.db --list-tables
 sheen convert app.db -o out/
 sheen convert app.db -q "select * from users where city = 'Kyiv'" -o kyiv.parquet
 
+# MySQL dump: every table in one pass, or just one. No server needed
+sheen convert dump.sql.gz -o out/
+sheen convert dump.sql.gz --table users -o users.parquet
+
 # Repair encoding first
 sheen fix-utf8 legacy.csv --from cp1251 -o legacy.utf8.csv
 
@@ -110,6 +114,9 @@ sheen head 'dump.zip!/data/1.txt'
 
 # What is in these torrents?
 sheen torrent ./torrents/ -o files.csv
+
+# The same into MongoDB (built with the feature `mongo`)
+sheen torrent ./torrents/ --mongo-db osint --silent > /dev/null
 
 # Piping
 cat files.txt | sheen schema --silent -j | jq .columns
@@ -139,14 +146,44 @@ databases in an archive, archives in an archive and encrypted zips must be unpac
 | `-j, --jsonl` | Machine-readable JSON Lines output. |
 | `--silent` | Results only, with no banner or log lines. |
 | `-v, --verbose` / `--debug` | More logging. |
-| `--stats` | Live progress: rows, bytes, speed, ETA. |
+| `--stats` | At the end, the time spent reading, parsing and writing. The progress bar shows on every terminal. |
 | `-t, --threads N` | Worker threads (default: number of CPUs). |
 | `--compression` | Parquet codec: `zstd` (default), `snappy`, `lz4`, `gzip`, `none`. |
 | `--batch N` | Rows per batch and row group (default 100,000). |
 | `--resume` | Continue from the `*.progress.json` sidecar (on by default for partitioned output). |
 | `--force` | Overwrite existing outputs. |
+| `--no-config` | Ignore the config file. |
 
-Settings can also live in `~/.config/sheen/config.yaml`. Command-line flags take precedence.
+### MySQL dumps
+
+The SQL is read, never run. Rows that don't fit their table go to `TABLE.parquet.rejects`. A dump
+without `CREATE TABLE` gets its types from the values, and its names from `--names` or `col_1`,
+`col_2`, … Tables of a second database are named `database.table`. Make dumps with `--hex-blob` if they hold
+binary columns: raw bytes inside SQL text don't survive decoding. `--resume` is not available here.
+
+### Config file
+
+`~/.config/sheen/config.yaml`, on Windows `%APPDATA%\sheen\config.yaml`, or the file that
+`SHEEN_CONFIG` names (`off` for none). It holds defaults for flags, by their long names:
+
+```yaml
+threads: 8              # flags that every command has
+convert:                # flags of one command
+  compression: snappy
+  null: ['\N', 'NULL']  # quotes: a bare NULL is YAML's empty value
+search:
+  ignore-case: true
+```
+
+What you type on the command line wins. A flag without a value that is `true` here can only be
+turned off with `--no-config`. A misspelled setting is an error, not ignored.
+
+### MongoDB
+
+Built with `--features mongo`, `torrent` and `analyze` (for Parquet files) take `--mongo-db NAME`,
+`--mongo-collection` and `--mongo-uri`. The address comes from `MONGO_URI` in the environment or in
+`./.env` if not given, which keeps passwords out of the shell history. Running again adds nothing
+twice.
 
 ## Architecture
 
@@ -159,7 +196,7 @@ flowchart TB
         direction LR
         detect["detect<br/>magic bytes, sniffing"] --> decompress["decompress<br/>gz · zst · bz2 · xz"]
         decompress --> decode["decode<br/>BOM, UTF-16/32, code pages"]
-        decode --> parse["parse<br/>csv · jsonl · json · pgcopy<br/>sqlite · torrent"]
+        decode --> parse["parse<br/>csv · jsonl · json · pgcopy<br/>sqlite · mysql · torrent"]
     end
 
     sources --> batches(["Arrow RecordBatches"])
@@ -188,6 +225,7 @@ feature).
 
 ```sh
 cargo install sheen-cli      # the binary is `sheen`
+cargo install sheen-cli --features mongo
 ```
 
 Prebuilt binaries for Windows, Linux and macOS will be on the Releases page.
@@ -203,9 +241,11 @@ Prebuilt binaries for Windows, Linux and macOS will be on the Releases page.
 - [x] `sheet`: DuckDB cheat sheets
 - [x] `torrent`
 - [x] `history` and `@N`
-- [ ] MongoDB sink (cargo feature `mongo`)
+- [x] MongoDB sink (cargo feature `mongo`)
 - [x] Archives (zip, tar, tgz) as inputs: `ls`, `grep` and `convert` members without unpacking
-- [ ] More sources: XLSX, MySQL dumps, `.sql` INSERT dumps
+- [x] MySQL dumps and `.sql` files with `INSERT` statements
+- [x] Config file
+- [ ] More sources: XLSX
 
 ## Contributing
 

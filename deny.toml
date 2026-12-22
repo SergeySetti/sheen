@@ -31,6 +31,11 @@ allow = [
     "BSL-1.0",
     "bzip2-1.0.6",
 ]
+exceptions = [
+    # A permissive license for data: the list of trusted certificate authorities that the
+    # MongoDB driver's TLS uses (only with the feature `mongo`).
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

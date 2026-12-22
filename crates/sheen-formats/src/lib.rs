@@ -3,6 +3,8 @@
 //! See `docs/PLAN.md` §3.
 
 pub mod convert;
+#[cfg(feature = "mongo")]
+pub mod mongo;
 pub mod parquet_info;
 pub mod parquet_rows;
 pub mod sqlite_info;

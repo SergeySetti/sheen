@@ -20,7 +20,8 @@ use tempfile::TempDir;
 /// sheen with its history in `dir`, run from there.
 fn sheen(dir: &TempDir) -> Command {
     let mut c = Command::cargo_bin("sheen").unwrap();
-    c.env("SHEEN_HISTORY", dir.path().join("h/history.json"))
+    c.env("SHEEN_CONFIG", "off")
+        .env("SHEEN_HISTORY", dir.path().join("h/history.json"))
         .current_dir(dir.path());
     c
 }
@@ -267,6 +268,7 @@ fn history_leaves_out_folders_and_no_history() {
             .success();
         sheen(&d)
             .env("SHEEN_HISTORY", "off")
+            .env("SHEEN_CONFIG", "off")
             .arg(cmd)
             .arg(&f)
             .assert()

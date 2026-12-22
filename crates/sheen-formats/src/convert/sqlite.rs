@@ -244,7 +244,7 @@ fn cell<'a>(v: ValueRef<'a>, t: ColType) -> Option<Cell<'a>> {
         (ValueRef::Real(f), ColType::Float64) => Cell::Float(f),
         (ValueRef::Real(f), ColType::Utf8) => Cell::Str(Cow::Owned(real_text(f))),
         (ValueRef::Text(b), ColType::Utf8) => Cell::Str(String::from_utf8_lossy(b)),
-        (ValueRef::Text(b) | ValueRef::Blob(b), ColType::Binary) => Cell::Bytes(b),
+        (ValueRef::Text(b) | ValueRef::Blob(b), ColType::Binary) => Cell::Bytes(Cow::Borrowed(b)),
         (ValueRef::Blob(b), ColType::Utf8) => Cell::Str(blob_text(b)),
         _ => return None,
     })

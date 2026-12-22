@@ -107,6 +107,13 @@ pub(crate) fn parquet_target(path: &Path) -> PathBuf {
     path.with_file_name(base)
 }
 
+/// `dump.sql.gz` → the folder `dump_parquet`, next to the input: one file per table.
+pub(crate) fn tables_target(path: &Path) -> PathBuf {
+    let file = parquet_target(path);
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    file.with_file_name(format!("{stem}_parquet"))
+}
+
 /// The same as a path to put under a folder: the name, or a member's path in its archive.
 pub(crate) fn relative_target(path: &Path) -> PathBuf {
     match container::split(path) {

@@ -12,6 +12,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use crate::compress::{self, Compression, read_full};
@@ -559,8 +560,8 @@ impl Read for Counted<'_> {
 }
 
 impl TarStream {
-    fn open(path: &Path) -> Result<Self> {
-        let inner = compress::open(path)?.reader;
+    fn open(path: &Path, counter: Option<Arc<AtomicU64>>) -> Result<Self> {
+        let inner = compress::open_counted(path, counter)?.reader;
         Ok(Self {
             inner,
             pos: 0,
@@ -624,7 +625,7 @@ impl TarStream {
 const HEAD: usize = 512;
 
 fn list_tar(path: &Path, kind: Kind) -> Result<Archive> {
-    let mut t = TarStream::open(path)?;
+    let mut t = TarStream::open(path, None)?;
     let mut members = Vec::new();
     let mut damage = None;
     let file = SharedFile::open(path)?;
@@ -685,12 +686,13 @@ impl Read for Data<'_> {
 
 /// Reads a tar once from start to end and hands over each file: name, size, data. `f` returns
 /// `false` to stop. For one look at everything this beats [`open`]: no list first, and
-/// nothing goes to a temporary file.
+/// nothing goes to a temporary file. Bytes read from disk are added to `counter`.
 pub fn stream(
     path: &Path,
+    counter: Option<Arc<AtomicU64>>,
     mut f: impl FnMut(&str, u64, &mut (dyn Read + Send)) -> bool,
 ) -> Result<()> {
-    let mut t = TarStream::open(path)?;
+    let mut t = TarStream::open(path, counter)?;
     while let Some((name, size)) = t.next_file().map_err(|e| Error::io(path, e))? {
         if !f(&name, size, &mut Data(&mut t)) {
             break;
@@ -722,7 +724,7 @@ impl Read for SpoolReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut guard = lock(&self.cursor);
         if guard.as_ref().is_none_or(|c| c.index > self.index) {
-            let tar = TarStream::open(&self.path).map_err(io::Error::other)?;
+            let tar = TarStream::open(&self.path, None).map_err(io::Error::other)?;
             *guard = Some(Cursor::start(tar)?);
         }
         let c = guard.as_mut().expect("set above");
@@ -887,7 +889,7 @@ mod tests {
             assert_eq!(ys, all[3].1[..100_000]);
 
             let mut seen = Vec::new();
-            stream(&p, |n, _, r| {
+            stream(&p, None, |n, _, r| {
                 let mut v = Vec::new();
                 r.read_to_end(&mut v).unwrap();
                 seen.push((n.to_string(), v));

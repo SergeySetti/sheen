@@ -1,6 +1,6 @@
 [package]
 name = "sheen-formats"
-description = "Sources and sinks for sheen: CSV, TSV, JSON, JSONL, PostgreSQL COPY, SQLite, Parquet"
+description = "Sources and sinks for sheen: CSV, TSV, JSON, JSONL, PostgreSQL COPY, SQLite, MySQL dumps, Parquet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,11 +12,16 @@ arrow.workspace = true
 bytes.workspace = true
 crossbeam-channel.workspace = true
 memchr.workspace = true
+mongodb = { workspace = true, optional = true }
 parquet.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sheen-core.workspace = true
+
+[features]
+# Upserts into MongoDB.
+mongo = ["dep:mongodb"]
 
 [dev-dependencies]
 tempfile.workspace = true

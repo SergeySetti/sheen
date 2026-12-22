@@ -20,19 +20,26 @@ arrow.workspace = true
 clap.workspace = true
 dunce.workspace = true
 etcetera.workspace = true
+indicatif.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml_ng.workspace = true
 sheen-core.workspace = true
 sheen-formats.workspace = true
 sheen-search.workspace = true
 sheen-torrent.workspace = true
 terminal_size.workspace = true
 
+[features]
+# `--mongo-db` for `torrent` and `analyze`.
+mongo = ["sheen-formats/mongo"]
+
 [dev-dependencies]
 assert_cmd.workspace = true
 predicates.workspace = true
 bzip2.workspace = true
 flate2.workspace = true
+indicatif = { workspace = true, features = ["in_memory"] }
 insta.workspace = true
 liblzma.workspace = true
 parquet.workspace = true

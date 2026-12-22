@@ -72,6 +72,22 @@ fn no_smb(raw: &str, host_share_path: &str) -> Error {
     ))
 }
 
+/// A table name as a file name: characters Windows forbids become `_`.
+pub fn safe_file_name(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if "<>:\"/\\|?*".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let s = s.trim_matches([' ', '.']).to_string();
+    if s.is_empty() { "table".into() } else { s }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

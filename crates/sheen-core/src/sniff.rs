@@ -42,6 +42,8 @@ pub enum TextFormat {
     Json,
     /// PostgreSQL `COPY ... TO` text: TAB-separated, `\N` for NULL, backslash escapes.
     Pgcopy,
+    /// A MySQL or MariaDB dump: SQL with `INSERT` statements.
+    Mysql,
 }
 
 impl TextFormat {
@@ -52,6 +54,7 @@ impl TextFormat {
             Self::Jsonl => "jsonl",
             Self::Json => "json",
             Self::Pgcopy => "pgcopy",
+            Self::Mysql => "mysql",
         }
     }
 
@@ -62,6 +65,7 @@ impl TextFormat {
             Self::Jsonl => "JSON Lines",
             Self::Json => "JSON",
             Self::Pgcopy => "PostgreSQL COPY text dump",
+            Self::Mysql => "MySQL dump",
         }
     }
 }
@@ -97,6 +101,9 @@ pub fn text_format(path: &Path, head: &str, complete: bool) -> TextFormat {
             TextFormat::Json
         };
     }
+    if is_mysql(&lines, name.ends_with(".sql")) {
+        return TextFormat::Mysql;
+    }
     // `\.` ends a COPY block; it has no TABs.
     let first: Vec<&str> = lines
         .iter()
@@ -117,6 +124,38 @@ pub fn text_format(path: &Path, head: &str, complete: bool) -> TextFormat {
         return TextFormat::Jsonl;
     }
     TextFormat::Csv
+}
+
+/// Does a MySQL dump start like this? Its names stand in backticks, which other databases
+/// don't write; a `.sql` file with plain `INSERT INTO t` is taken for one too, unless it says
+/// that it comes from another database.
+fn is_mysql(lines: &[&str], sql_ext: bool) -> bool {
+    let lines = &lines[..lines.len().min(200)];
+    let starts = |l: &str, p: &str| l.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p));
+    if lines
+        .iter()
+        .any(|l| l.starts_with("-- PostgreSQL database dump") || starts(l, "PRAGMA foreign_keys"))
+    {
+        return false;
+    }
+    const MARKS: [&str; 12] = [
+        "-- MySQL dump",
+        "-- MariaDB dump",
+        "-- phpMyAdmin SQL Dump",
+        "/*!40",
+        "/*!50",
+        "/*M!",
+        "INSERT INTO `",
+        "INSERT IGNORE INTO `",
+        "REPLACE INTO `",
+        "CREATE TABLE `",
+        "CREATE TABLE IF NOT EXISTS `",
+        "DROP TABLE IF EXISTS `",
+    ];
+    lines.iter().any(|l| {
+        let l = l.trim_start();
+        MARKS.iter().any(|m| starts(l, m)) || (sql_ext && starts(l, "INSERT INTO "))
+    })
 }
 
 /// A line that holds exactly one JSON object. A light check (balanced braces outside
@@ -196,6 +235,13 @@ mod tests {
     #[test]
     fn csv_and_ext_fallback() {
         assert_eq!(f("x.csv", "a,b\n1,2\n"), TextFormat::Csv);
+        let insert = "insert into `t` values\n(1,'a\tb');\n";
+        assert_eq!(f("x.txt", insert), TextFormat::Mysql);
+        assert_eq!(f("x.txt", "-- MySQL dump 10.13\n--\n"), TextFormat::Mysql);
+        assert_eq!(f("x.sql", "INSERT INTO t VALUES (1);\n"), TextFormat::Mysql);
+        assert_eq!(f("x.txt", "INSERT INTO t VALUES (1);\n"), TextFormat::Csv);
+        let pg = "-- PostgreSQL database dump\nINSERT INTO t VALUES (1);\n";
+        assert_eq!(f("x.sql", pg), TextFormat::Csv);
         assert_eq!(f("x.ndjson.gz", "\n"), TextFormat::Jsonl);
     }
 }

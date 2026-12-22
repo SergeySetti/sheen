@@ -13,6 +13,7 @@ use sheen_core::encoding::{self, ScanOptions, TextEncoding, TextScan};
 use sheen_core::expand::Archives;
 use sheen_core::fmt::{bytes, thousands};
 use sheen_core::sniff::{self, FileKind, TextFormat};
+use sheen_formats::convert::{self, TableInfo};
 use sheen_formats::{parquet_info, sqlite_info};
 
 use crate::cli::{AnalyzeArgs, Format, GlobalOpts};
@@ -33,6 +34,9 @@ struct Report {
     dialect: Option<Dialect>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lines: Option<LinesReport>,
+    /// MySQL dump: the tables in the sample.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tables: Option<Vec<TableInfo>>,
     target: String,
     commands: Vec<String>,
     notes: Vec<String>,
@@ -66,6 +70,8 @@ pub(crate) fn run(args: &AnalyzeArgs, global: &GlobalOpts) -> anyhow::Result<Exi
     let mut failed = inputs.failed;
     let mut shown = 0;
     let mut seen = Vec::new();
+    #[cfg(feature = "mongo")]
+    let mut reports = Vec::new();
     for path in &inputs.files {
         match analyze_any(path, args) {
             Ok((human, value)) => {
@@ -82,6 +88,8 @@ pub(crate) fn run(args: &AnalyzeArgs, global: &GlobalOpts) -> anyhow::Result<Exi
                     print!("{human}");
                 }
                 shown += 1;
+                #[cfg(feature = "mongo")]
+                reports.push(value);
             }
             Err(e) => {
                 ui.error(format!("{e:#}"));
@@ -90,6 +98,8 @@ pub(crate) fn run(args: &AnalyzeArgs, global: &GlobalOpts) -> anyhow::Result<Exi
         }
     }
     history::remember(seen, ui);
+    #[cfg(feature = "mongo")]
+    crate::mongo::parquet_files(&args.mongo, &reports, ui)?;
     Ok(if failed > 0 {
         ExitCode::FAILURE
     } else {
@@ -301,7 +311,7 @@ fn analyze(path: &Path, args: &AnalyzeArgs) -> anyhow::Result<Report> {
         Some(Format::Json) => TextFormat::Json,
         Some(Format::Pgcopy) => TextFormat::Pgcopy,
         Some(Format::Sqlite) => anyhow::bail!("-f sqlite: {} is not a SQLite database", show(path)),
-        Some(Format::Mysql) => anyhow::bail!("`analyze -f mysql` is not implemented yet"),
+        Some(Format::Mysql) => TextFormat::Mysql,
     };
     let dialect = if format == TextFormat::Csv {
         let opts = text::dialect_options(&args.text, args.format == Some(Format::Tsv))?;
@@ -309,7 +319,13 @@ fn analyze(path: &Path, args: &AnalyzeArgs) -> anyhow::Result<Report> {
     } else {
         None
     };
-    let target = text::parquet_target(path);
+    let mysql = format == TextFormat::Mysql;
+    let tables = mysql.then(|| convert::mysql_tables_in(&st.head));
+    let target = if mysql {
+        text::tables_target(path)
+    } else {
+        text::parquet_target(path)
+    };
     let (commands, notes) = next_steps(path, &st, format, dialect.as_ref(), &target, args);
     Ok(Report {
         path: show(path),
@@ -335,6 +351,7 @@ fn analyze(path: &Path, args: &AnalyzeArgs) -> anyhow::Result<Report> {
             .lines()
             .map(|(count, estimated)| LinesReport { count, estimated }),
         dialect,
+        tables,
         target: show(&target),
         commands,
         notes,
@@ -394,7 +411,9 @@ fn next_steps(
     if st.encoding != TextEncoding::Utf8 {
         write!(cmd, " --from {}", st.encoding.name()).ok();
     }
-    write!(cmd, " -o {}", quote(&show(target))).ok();
+    // Only the slash says that it is a folder.
+    let slash = if format == TextFormat::Mysql { "/" } else { "" };
+    write!(cmd, " -o {}", quote(&(show(target) + slash))).ok();
 
     if st.encoding == TextEncoding::Utf8 && st.invalid > 0 {
         notes.push(
@@ -417,6 +436,12 @@ fn next_steps(
         );
     }
     let mut commands = vec![cmd];
+    if format == TextFormat::Mysql {
+        commands.push(format!(
+            "sheen convert {} --list-tables",
+            quote(&show(path))
+        ));
+    }
     if !st.is_clean_utf8() {
         let mut fix = format!("sheen fix-utf8 {}", quote(&show(path)));
         if st.encoding != TextEncoding::Utf8 {
@@ -490,6 +515,21 @@ fn render(r: &Report) -> String {
         writeln!(s, "  preamble   {}", d.preamble.describe()).ok();
     } else {
         writeln!(s, "  format     {}", r.format.describe()).ok();
+    }
+    if let Some(tables) = &r.tables {
+        let part = if e.full_scan || r.lines.as_ref().is_some_and(|l| !l.estimated) {
+            ""
+        } else {
+            " in the sample"
+        };
+        writeln!(s, "  tables     {}{part}", tables.len()).ok();
+        for t in tables {
+            let cols = match t.columns {
+                0 => String::new(),
+                n => format!(", {n} columns"),
+            };
+            writeln!(s, "    {}: {} rows{cols}", t.name, thousands(t.rows)).ok();
+        }
     }
     if let Some(l) = &r.lines {
         let t = thousands(l.count);
