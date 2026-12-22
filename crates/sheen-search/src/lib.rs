@@ -8,6 +8,7 @@
 
 mod columns;
 mod engine;
+pub mod grep;
 mod matcher;
 pub mod output;
 mod prune;

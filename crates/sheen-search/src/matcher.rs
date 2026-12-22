@@ -33,7 +33,7 @@ pub(crate) enum Literal {
 
 impl Literal {
     /// The first match in `hay[from..]`, as (start, end).
-    fn find(&self, hay: &[u8], from: usize) -> Option<(usize, usize)> {
+    pub(crate) fn find(&self, hay: &[u8], from: usize) -> Option<(usize, usize)> {
         match self {
             Self::Ac(ac) => ac
                 .find(Input::new(hay).range(from..))

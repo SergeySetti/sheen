@@ -10,6 +10,7 @@ use serde_json::json;
 use sheen_core::compress::Compression;
 use sheen_core::dialect::{self, Dialect};
 use sheen_core::encoding::{self, ScanOptions, TextEncoding, TextScan};
+use sheen_core::expand::Archives;
 use sheen_core::fmt::{bytes, thousands};
 use sheen_core::sniff::{self, FileKind, TextFormat};
 use sheen_formats::{parquet_info, sqlite_info};
@@ -61,7 +62,7 @@ struct LinesReport {
 
 pub(crate) fn run(args: &AnalyzeArgs, global: &GlobalOpts) -> anyhow::Result<ExitCode> {
     let ui = Ui::new(global);
-    let inputs = inputs::collect(global, &args.inputs, None, ui)?;
+    let inputs = inputs::collect(global, &args.inputs, None, Archives::Members, ui)?;
     let mut failed = inputs.failed;
     let mut shown = 0;
     let mut seen = Vec::new();

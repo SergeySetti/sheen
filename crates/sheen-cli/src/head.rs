@@ -9,6 +9,7 @@ use serde::Serialize;
 use sheen_core::compress;
 use sheen_core::decode::Lines;
 use sheen_core::encoding::{self, ScanOptions};
+use sheen_core::expand::Archives;
 use sheen_core::sniff::FileKind;
 use sheen_formats::{parquet_rows, sqlite_info};
 
@@ -27,7 +28,7 @@ struct Line<'a> {
 
 pub(crate) fn run(args: &HeadArgs, global: &GlobalOpts) -> anyhow::Result<ExitCode> {
     let ui = Ui::new(global);
-    let inputs = inputs::collect(global, &args.inputs, None, ui)?;
+    let inputs = inputs::collect(global, &args.inputs, None, Archives::Members, ui)?;
     let mut failed = inputs.failed;
     let many = inputs.files.len() > 1;
     let stdout = std::io::stdout();

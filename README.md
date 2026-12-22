@@ -7,8 +7,8 @@ clean Parquet, then lets you inspect and search them.
 One tool, many subcommands: pipe-friendly, quiet when asked, JSON when asked, fast by default.
 Each format is plain Rust code behind a small trait.
 
-> Status: M6. Every command works except `torrent`, which exists in `sheen --help` but is not
-> implemented yet. See [docs/PLAN.md](docs/PLAN.md).
+> Status: M7. Every command works, and archives are inputs like any other file. Next are more
+> sources, a MongoDB sink and the config file. See [docs/PLAN.md](docs/PLAN.md).
 
 ```
        __
@@ -59,8 +59,10 @@ and tell you exactly what it found.
 | `schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. SQLite: tables and declared types. Has `--filter` and `-j`. |
 | `head`     | First N rows of a Parquet file or SQLite table (`--table`), or first N lines of a text file in any encoding, compressed or not. |
 | `search`   | Substring, `a\|b` OR, `--exact`, `--prefix` or `--regex` search across many Parquet files, folders and globs, in parallel over row groups. Searches every text column by default, nested ones too; `-c emails.email` reaches into lists of structs. `-i`, `-n limit`, `--ordered`. Each match comes with `_file` and `_row`, as a table, `-j` JSON Lines, or `-o` CSV, JSON Lines or Parquet. `--exact` and `--prefix` skip row groups by statistics and bloom filters. Exit code 3 when nothing matched. |
+| `grep`     | Lines that match, in text files of any encoding, compressed or inside zip and tar archives, in parallel. `a\|b` OR, `-i`, `--regex`, `-n limit`, `--glob` for files or archive members. Prints `file:line:text`, or `-j` JSON Lines; `-o` writes `.csv` or `.jsonl`, or only the lines to any other name. Exit code 3 when nothing matched. |
+| `ls`       | The files that a folder, glob or archive stands for, one per line, ready to pipe into another command. `-j` adds sizes. |
 | `sheet`    | A ready-to-paste DuckDB SQL cheat sheet made for one specific Parquet file and its real column names, with sections like `like`, `regex` and `multi` (`-s` picks some). Give one or two words to search for, `-c` for the main column and `-u a,b` for the several-columns examples. `-o` writes it to a file, `--copy` puts it on the clipboard, and `--run` runs the `basics` queries, or the `-s` sections, with the `duckdb` on your PATH. |
-| `torrent`  | List the files inside `.torrent` files (v1 and v2) as CSV or JSONL, with info-hash and sizes. |
+| `torrent`  | List the files inside `.torrent` files (v1 and v2) as CSV or JSONL, with info-hash, sizes and a magnet link. Padding files are left out unless `--padding`. |
 | `history`  | The last 40 files given by name to `analyze` or `sheet`, newest first. `@N` as an argument stands for one anywhere an input path is expected: `sheen sheet @1`. `--clear` deletes it; `--no-history` or `SHEEN_HISTORY=off` keeps files out of it. |
 
 ### Examples
@@ -100,6 +102,15 @@ sheen search ./parquet "@gmail.com|@ukr.net" -i -c email -n 1000 -o hits.csv
 # An address inside a list<struct> column, case-insensitive whole-value match
 sheen search ./linkedin "syhra@tqtc.ca" -c emails.email --exact -i -o matches.parquet
 
+# Look into an archive, search it, and convert what's in it, without unpacking
+sheen ls dump.zip
+sheen grep dump.zip "@gmail.com|@ukr.net" -i --glob '*.txt' -o hits.csv
+sheen convert dump.tar.gz --glob 'data/*' -o parquet/
+sheen head 'dump.zip!/data/1.txt'
+
+# What is in these torrents?
+sheen torrent ./torrents/ -o files.csv
+
 # Piping
 cat files.txt | sheen schema --silent -j | jq .columns
 find /data -name '*.parquet' | sheen search --silent "setti"
@@ -110,6 +121,14 @@ sheen sheet @1 alice bob -c name --copy
 # Run its regex queries right away
 sheen sheet @1 --run -s regex
 ```
+
+### Archives
+
+`.zip`, `.tar` and compressed tar (`.tgz`, `.tar.gz`, `.tar.zst`, `.tar.bz2`, `.tar.xz`) stand for
+the files in them. One of these files is written `archive.zip!/data/1.txt`; in a shell put it in
+single quotes. After the `!/` a glob works too, and so does a bare file name if only one file has
+it. `convert dump.zip` writes to `dump_parquet/` and keeps the folders. Parquet files and SQLite
+databases in an archive, archives in an archive and encrypted zips must be unpacked first.
 
 ### Common flags
 
@@ -182,10 +201,10 @@ Prebuilt binaries for Windows, Linux and macOS will be on the Releases page.
 - [x] `schema` and `head` (footer-only reader)
 - [x] `search`: parallel over row groups; statistics pruning for `--exact` / `--prefix`
 - [x] `sheet`: DuckDB cheat sheets
-- [ ] `torrent`
+- [x] `torrent`
 - [x] `history` and `@N`
 - [ ] MongoDB sink (cargo feature `mongo`)
-- [ ] Archives (zip, tar, tgz) as inputs: list, grep and convert members without unpacking
+- [x] Archives (zip, tar, tgz) as inputs: `ls`, `grep` and `convert` members without unpacking
 - [ ] More sources: XLSX, MySQL dumps, `.sql` INSERT dumps
 
 ## Contributing

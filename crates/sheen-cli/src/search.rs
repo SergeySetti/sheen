@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::bail;
+use sheen_core::expand::Archives;
 use sheen_core::fmt::thousands;
 use sheen_core::sniff::FileKind;
 use sheen_search::output::{self, Format, HitWriter, Layout};
@@ -51,7 +52,7 @@ pub(crate) fn run(args: &SearchArgs, global: &GlobalOpts) -> anyhow::Result<Exit
         None => None,
     };
 
-    let inputs = inputs::collect(global, paths, args.glob.as_deref(), ui)?;
+    let inputs = inputs::collect(global, paths, args.glob.as_deref(), Archives::Keep, ui)?;
     let mut failed = inputs.failed;
     let files = parquet_only(&inputs.files, paths, ui, &mut failed)?;
     if let Some(out) = &args.output
@@ -184,7 +185,10 @@ fn parquet_only(
                 }
             }
             Ok(_) if direct => {
-                ui.error(format!("{}: not a Parquet file", show(f)));
+                ui.error(format!(
+                    "{}: not a Parquet file; `sheen grep` searches text and archives",
+                    show(f)
+                ));
                 *failed += 1;
             }
             Ok(_) => skipped += 1,

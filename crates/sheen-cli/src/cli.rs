@@ -62,29 +62,16 @@ pub(crate) enum Command {
     Head(HeadArgs),
     /// Search across Parquet files, folders and globs
     Search(SearchArgs),
+    /// Search the lines of text files, compressed or inside archives
+    Grep(GrepArgs),
+    /// List the files a folder, glob or archive stands for
+    Ls(LsArgs),
     /// A DuckDB SQL cheat sheet for one Parquet file and its real column names
     Sheet(SheetArgs),
     /// List the files inside .torrent files (v1 and v2)
     Torrent(TorrentArgs),
     /// Past analyses, newest first; `@N` reopens one wherever a path is expected
     History(HistoryArgs),
-}
-
-impl Command {
-    /// The subcommand name as typed on the command line.
-    pub(crate) fn name(&self) -> &'static str {
-        match self {
-            Self::Analyze(_) => "analyze",
-            Self::Convert(_) => "convert",
-            Self::FixUtf8(_) => "fix-utf8",
-            Self::Schema(_) => "schema",
-            Self::Head(_) => "head",
-            Self::Search(_) => "search",
-            Self::Sheet(_) => "sheet",
-            Self::Torrent(_) => "torrent",
-            Self::History(_) => "history",
-        }
-    }
 }
 
 /// How delimited text is read: encoding, dialect, preamble and header (docs/PLAN.md §3).
@@ -346,6 +333,57 @@ pub(crate) struct SearchArgs {
 }
 
 #[derive(Debug, Args)]
+pub(crate) struct GrepArgs {
+    /// Paths to search, then the query last; `a|b` means a OR b.
+    /// With paths from stdin or -l, give only the query.
+    #[arg(value_name = "PATH... QUERY", required = true, num_args = 1..)]
+    pub(crate) args: Vec<String>,
+
+    /// Case-insensitive
+    #[arg(short = 'i', long)]
+    pub(crate) ignore_case: bool,
+
+    /// Stop after N matching lines
+    #[arg(short = 'n', long, value_name = "N")]
+    pub(crate) limit: Option<u64>,
+
+    /// The query is a regular expression
+    #[arg(long)]
+    pub(crate) regex: bool,
+
+    /// Keep results in file order (one thread)
+    #[arg(long)]
+    pub(crate) ordered: bool,
+
+    /// Only search files and archive members matching this glob
+    #[arg(long, value_name = "GLOB")]
+    pub(crate) glob: Option<String>,
+
+    /// Source encoding, e.g. cp1251 (default: detected for each file)
+    #[arg(long, value_name = "ENCODING")]
+    pub(crate) from: Option<String>,
+
+    /// Write to a file: .csv or .jsonl with file and line number, else only the lines
+    #[arg(short = 'o', long, value_name = "PATH")]
+    pub(crate) output: Option<PathBuf>,
+
+    /// Overwrite an existing output
+    #[arg(long)]
+    pub(crate) force: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct LsArgs {
+    /// Archives, folders, globs or files
+    #[arg(value_name = "PATH")]
+    pub(crate) inputs: Vec<String>,
+
+    /// Only files and archive members matching this glob
+    #[arg(long, value_name = "GLOB")]
+    pub(crate) glob: Option<String>,
+}
+
+#[derive(Debug, Args)]
 pub(crate) struct SheetArgs {
     /// Parquet file, or @N from history
     #[arg(value_name = "PATH")]
@@ -427,6 +465,10 @@ pub(crate) struct TorrentArgs {
     /// Include padding files
     #[arg(long)]
     pub(crate) padding: bool,
+
+    /// Overwrite an existing output
+    #[arg(long)]
+    pub(crate) force: bool,
 }
 
 #[derive(Debug, Args)]

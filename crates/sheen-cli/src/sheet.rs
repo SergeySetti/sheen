@@ -1,7 +1,7 @@
 //! `sheen sheet`: a DuckDB SQL cheat sheet for one Parquet file.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, bail};
@@ -18,13 +18,7 @@ use crate::{clipboard, text};
 pub(crate) fn run(args: &SheetArgs, global: &GlobalOpts) -> anyhow::Result<ExitCode> {
     let ui = Ui::new(global);
     let past = history::entry(&args.input)?;
-    let input = match &past {
-        Some(e) => PathBuf::from(&e.path),
-        None => path::normalize(&args.input)?,
-    };
-    if !input.is_file() {
-        bail!("{}: no such file", show(&input));
-    }
+    let input = crate::inputs::one(&args.input)?;
     let info = read(&input)?;
     if info.columns.is_empty() {
         bail!("{}: the file has no columns", show(&input));

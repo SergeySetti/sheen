@@ -40,16 +40,6 @@ fn every_subcommand_has_help() {
     }
 }
 
-#[test]
-fn later_subcommands_are_not_implemented_yet() {
-    sheen()
-        .arg("torrent")
-        .assert()
-        .code(1)
-        .stdout(predicate::str::is_empty())
-        .stderr(predicate::str::contains("`torrent` is not implemented yet"));
-}
-
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/m1")
