@@ -15,6 +15,7 @@ use sheen_core::sniff::{self, FileKind, TextFormat};
 use sheen_formats::{parquet_info, sqlite_info};
 
 use crate::cli::{AnalyzeArgs, Format, GlobalOpts};
+use crate::history::{self, Entry};
 use crate::inputs;
 use crate::text;
 use crate::ui::{Ui, quote, show};
@@ -63,9 +64,14 @@ pub(crate) fn run(args: &AnalyzeArgs, global: &GlobalOpts) -> anyhow::Result<Exi
     let inputs = inputs::collect(global, &args.inputs, None, ui)?;
     let mut failed = inputs.failed;
     let mut shown = 0;
+    let mut seen = Vec::new();
     for path in &inputs.files {
         match analyze_any(path, args) {
             Ok((human, value)) => {
+                // Only files named one by one: a folder would push everything else out.
+                if !args.no_history && inputs.named.contains(path) {
+                    seen.extend(history_entry(path, &value));
+                }
                 if ui.jsonl {
                     println!("{}", serde_json::to_string(&value)?);
                 } else {
@@ -82,10 +88,27 @@ pub(crate) fn run(args: &AnalyzeArgs, global: &GlobalOpts) -> anyhow::Result<Exi
             }
         }
     }
+    history::remember(seen, ui);
     Ok(if failed > 0 {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    })
+}
+
+fn history_entry(path: &Path, report: &serde_json::Value) -> Option<Entry> {
+    let kind = match report["kind"].as_str()? {
+        "text" => report["format"].as_str()?,
+        k => k,
+    };
+    Some(Entry {
+        path: history::key(path)?,
+        kind: kind.to_string(),
+        size_bytes: report["size_bytes"].as_u64()?,
+        rows: report["num_rows"].as_i64(),
+        columns: report["columns"].as_array().map(Vec::len),
+        sheet: None,
+        at: history::now(),
     })
 }
 

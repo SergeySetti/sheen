@@ -50,8 +50,12 @@ crossbeam-channel = "0.5.15"
 aho-corasick = "1.1.5"
 regex = "1.13.2"
 
+# History (M6)
+etcetera = "0.11.0"
+
 # Tests
 assert_cmd = "2.2"
+insta = "1.49.0"
 predicates = "3.1"
 tempfile = "3.27.0"
 

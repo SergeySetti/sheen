@@ -111,7 +111,7 @@ together with those two.
 | SQLite | `rusqlite` (feature `bundled`) | MIT; SQLite is public domain |
 | Files, paths | `globset`, `walkdir`, `etcetera`, `tempfile`, `fs4` (file locks) | MIT / Apache / Unlicense |
 | Config, history | `serde`, `serde_yaml_ng` or `toml` | MIT / Apache |
-| Optional | `mongodb` (feature `mongo`, rustls only), `arboard` (feature `clipboard`) | Apache / MIT |
+| Optional | `mongodb` (feature `mongo`, rustls only) | Apache |
 | Hashing | `sha1`, `sha2` (torrent info-hash v1 / v2) | MIT / Apache |
 | Tests | `assert_cmd`, `predicates`, `insta`, `proptest`, `tempfile` | MIT / Apache |
 
@@ -277,7 +277,7 @@ reader thread ──► block channel ──► rayon parse workers ──► or
   dialect, preamble lines and what they look like, header line, column count), and the exact `sheen convert ...` command to run next.
   Parquet: schema, rows, row groups, codec. SQLite: tables, declared and real types.
 - `sheet`: port the section generator (`like`, `regex`, `multi`, ...) using real column names.
-  `--copy` (feature `clipboard`), `-o`, `--run` (needs `duckdb` on PATH).
+  `--copy` (the system's clipboard tool), `-o`, `--run` (needs `duckdb` on PATH).
 - `history`: JSON file in the platform data directory, last 40 entries; `@N` is resolved wherever a
   path is accepted.
 - `torrent`: own bencode parser (about 150 lines, fuzz-tested), info-hash v1 (SHA-1 of the raw
@@ -324,8 +324,8 @@ archives and SHA-256 sums.
   `~/.config/sheen/config.yaml` is true everywhere; on Windows `%APPDATA%\sheen`. Document both.
 - **Terminal:** `indicatif` and colors work on Windows 10+. Turn colors off when not a TTY or when
   `NO_COLOR` is set.
-- **Clipboard:** `arboard` needs X11 or Wayland on Linux. Behind the `clipboard` feature, and a
-  failure only warns.
+- **Clipboard:** the system's own tool (PowerShell's `Set-Clipboard`, `pbcopy`, `wl-copy`, `xclip`, `xsel`; see
+  §5.5). A failure only warns.
 - **C code:** `rusqlite` bundled, `zstd-sys`, `bzip2-sys` need a C compiler. All three runners have
   one. No C++ (a reason to keep DuckDB optional).
 - **macOS Gatekeeper:** an unsigned binary downloaded with a browser is quarantined. Options:
@@ -355,7 +355,7 @@ Each milestone ends with green CI on all three OSes.
 ### 5.1 Between milestones additions
 
 * [x] sheen head - First N rows not only for Parquet, but also for text files (CSV, TSV, JSONL, JSON, pgcopy, SQLite).
-* [ ] Heuristics for workarounds if input containing comments in first N lines. Not a separate command, but a subroutine on header detection and automatic fix/inform. Usually it is a CSV file with a banner
+* [x] Heuristics for workarounds if input containing comments in first N lines. Not a separate command, but a subroutine on header detection and automatic fix/inform. Usually it is a CSV file with a banner
 
 ### 5.2 M3 notes
 
@@ -497,3 +497,32 @@ Choices made on the way:
 - Files in folders that are not Parquet are skipped quietly (with a count); one named on
   the command line is an error. Exit codes: 0 with matches, 3 with none, 1 if any file
   failed.
+
+### 5.5 M6 notes
+
+Done when, as measured on 2026-12-22: `crates/sheen-cli/tests/m6.rs` holds `insta` snapshots of
+the sheets of two M5 fixtures and of a file whose name and columns need every kind of quoting.
+`every_query_runs_in_duckdb` (ignored by default, needs `duckdb` on PATH) runs every query of
+all three sheets in DuckDB 1.5.4.
+
+Choices made on the way:
+
+- The sheet is a port of `parquet_guru.py`, with these differences: `[`, `*` and `?` in the
+  file name are escaped, since `read_parquet` takes a glob and `x[1].parquet` would read
+  `x1.parquet`; whole-word search for non-ASCII terms uses `\pL` and `\pN`, since `\b` in RE2
+  knows only ASCII (`\bиван\b` never matches); matching columns by a piece of a name ignores
+  case; queries that would leave no column are left out (an error in DuckDB). There is no date
+  in the header, so the same file gives the same sheet.
+- Column names and paths come from files the user didn't make: they are quoted in SQL, and
+  control characters are taken out of comments, so a line break in a name can't start a
+  statement.
+- `--run` runs `basics` unless `-s` names sections, because a whole sheet scans the file dozens
+  of times. Shell and dot commands are left out, `~/.duckdbrc` is not read, and `save` needs
+  `--force` to overwrite `found.csv` or `found.parquet`.
+- `--copy` uses the system's own tool (PowerShell's `Set-Clipboard`, `pbcopy`, `wl-copy`, `xclip`, `xsel`), not
+  `arboard` behind a feature: on X11 and Wayland the program that copied must stay alive to
+  serve the text, and sheen exits.
+- History: `~/.local/share/sheen/history.json`, on Windows `%APPDATA%\sheen\history.json`, or
+  `SHEEN_HISTORY`. Only files named one by one are remembered, not those found in a folder, by
+  a glob or in a list. An entry keeps the column and terms of its last sheet, and
+  `sheen sheet @N` starts from them. `@N` works for arguments, not in `-l` lists or on stdin.

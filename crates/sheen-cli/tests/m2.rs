@@ -7,7 +7,9 @@ use predicates::prelude::*;
 use serde_json::Value;
 
 fn sheen() -> Command {
-    Command::cargo_bin("sheen").unwrap()
+    let mut c = Command::cargo_bin("sheen").unwrap();
+    c.env("SHEEN_HISTORY", "off");
+    c
 }
 
 fn parquet(dir: &Path, rows: usize) -> PathBuf {

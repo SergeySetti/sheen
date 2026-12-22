@@ -8,7 +8,9 @@ const SUBCOMMANDS: [&str; 9] = [
 ];
 
 fn sheen() -> Command {
-    Command::cargo_bin("sheen").unwrap()
+    let mut c = Command::cargo_bin("sheen").unwrap();
+    c.env("SHEEN_HISTORY", "off");
+    c
 }
 
 #[test]
@@ -40,21 +42,12 @@ fn every_subcommand_has_help() {
 
 #[test]
 fn later_subcommands_are_not_implemented_yet() {
-    for name in ["sheet", "torrent", "history"] {
-        let args: &[&str] = match name {
-            "sheet" => &["x.parquet"],
-            _ => &[],
-        };
-        sheen()
-            .arg(name)
-            .args(args)
-            .assert()
-            .code(1)
-            .stdout(predicate::str::is_empty())
-            .stderr(predicate::str::contains(format!(
-                "`{name}` is not implemented yet"
-            )));
-    }
+    sheen()
+        .arg("torrent")
+        .assert()
+        .code(1)
+        .stdout(predicate::str::is_empty())
+        .stderr(predicate::str::contains("`torrent` is not implemented yet"));
 }
 
 fn fixture(name: &str) -> std::path::PathBuf {

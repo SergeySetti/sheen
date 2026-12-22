@@ -146,6 +146,10 @@ pub(crate) struct AnalyzeArgs {
     #[arg(short = 'f', long, value_enum)]
     pub(crate) format: Option<Format>,
 
+    /// Don't put the files into the history
+    #[arg(long)]
+    pub(crate) no_history: bool,
+
     #[command(flatten)]
     pub(crate) text: TextOpts,
 }
@@ -347,13 +351,21 @@ pub(crate) struct SheetArgs {
     #[arg(value_name = "PATH")]
     pub(crate) input: String,
 
-    /// Values to put into the example queries
-    #[arg(value_name = "TERM")]
+    /// One or two words to search for in the example queries (default: foo bar)
+    #[arg(value_name = "TERM", num_args = 0..=2)]
     pub(crate) terms: Vec<String>,
 
-    /// Column to use in the examples
+    /// Main column of the examples (default: the first text column)
     #[arg(short = 'c', long = "column", value_name = "NAME")]
     pub(crate) column: Option<String>,
+
+    /// Columns of the several-columns examples: repeat it, or give a,b,c
+    #[arg(short = 'u', long = "use", value_name = "NAMES")]
+    pub(crate) multi: Vec<String>,
+
+    /// Only this section (repeatable)
+    #[arg(short = 's', long = "section", value_enum, value_name = "SECTION")]
+    pub(crate) sections: Vec<Section>,
 
     /// Copy the sheet to the clipboard
     #[arg(long)]
@@ -363,9 +375,43 @@ pub(crate) struct SheetArgs {
     #[arg(short = 'o', long, value_name = "PATH")]
     pub(crate) output: Option<PathBuf>,
 
-    /// Run the sheet with the `duckdb` executable on PATH
-    #[arg(long)]
+    /// Run the queries with the `duckdb` executable on PATH: the `basics` section, or those
+    /// chosen with -s
+    #[arg(long, conflicts_with = "jsonl")]
     pub(crate) run: bool,
+
+    /// Overwrite existing files
+    #[arg(long)]
+    pub(crate) force: bool,
+
+    /// Don't put the file into the history
+    #[arg(long)]
+    pub(crate) no_history: bool,
+}
+
+/// The sections of a cheat sheet, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Section {
+    /// Open DuckDB and name the file t
+    Start,
+    /// All columns with their types
+    Columns,
+    /// DESCRIBE, count, first rows, top values
+    Basics,
+    /// Seeing many columns: .columns, EXCLUDE, COLUMNS(...)
+    Wide,
+    /// Exact substring in the main column
+    Exact,
+    /// Exact substring in all columns
+    All,
+    /// LIKE and ILIKE with %wildcards%
+    Like,
+    /// Regex OR and AND in the main column
+    Regex,
+    /// Regex across several columns
+    Multi,
+    /// Save results to CSV or Parquet
+    Save,
 }
 
 #[derive(Debug, Args)]

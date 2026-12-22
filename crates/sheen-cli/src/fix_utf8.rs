@@ -30,7 +30,7 @@ struct Summary {
 
 pub(crate) fn run(args: &FixUtf8Args, global: &GlobalOpts) -> anyhow::Result<ExitCode> {
     let ui = Ui::new(global);
-    let input = path::normalize(&args.input)?;
+    let input = path::normalize(&crate::history::resolve(&args.input)?)?;
     if !input.is_file() {
         bail!("{}: no such file", show(&input));
     }

@@ -1,0 +1,117 @@
+---
+source: crates/sheen-cli/tests/m6.rs
+expression: "sheet(&d, &fixture(\"m5/people_1.parquet\"), &[\"--no-history\"])"
+---
+-- sheen sheet · people_1.parquet
+-- DIR/people_1.parquet
+-- 2,000 rows · 8 columns · 3 row groups · 99.56 KiB · written by parquet-cpp-arrow version 23.0.1
+
+-- ▶ Start: open the DuckDB shell and make a short name for the file
+duckdb
+CREATE OR REPLACE VIEW t AS SELECT * FROM read_parquet('DIR/people_1.parquet');
+-- or one query from a terminal, without the DuckDB shell:
+duckdb -c "SELECT count(*) FROM read_parquet('DIR/people_1.parquet')"
+
+-- ▶ Columns (8)
+--    1  id      BIGINT
+--    2  name    VARCHAR
+--    3  city    VARCHAR
+--    4  note    VARCHAR
+--    5  emails  STRUCT(email VARCHAR, type VARCHAR)[]
+--    6  phones  VARCHAR[]
+--    7  attrs   MAP(VARCHAR, VARCHAR)
+--    8  score   DOUBLE
+
+-- ▶ Basics
+DESCRIBE t;
+SELECT count(*) FROM t;
+SELECT * FROM t LIMIT 20;
+SELECT "name", count(*) AS n FROM t GROUP BY ALL ORDER BY n DESC LIMIT 20;  -- top values
+
+-- ▶ Wide tables: seeing many columns
+-- shell display: these commands go on their own line, without ; or a comment
+-- one row per column, best for wide tables; .rows flips back
+.columns
+-- or one 'column = value' per line; .mode duckbox goes back
+.mode line
+-- the previous result again, without hidden columns
+.last
+-- use the whole width of the terminal before hiding columns
+.maxwidth 0
+-- open the next result in your spreadsheet app
+.excel
+-- pick columns by name instead of typing them all
+SELECT * EXCLUDE (emails, phones, attrs) FROM t LIMIT 5;
+SELECT COLUMNS(lambda c: c NOT IN ('emails', 'phones', 'attrs')) FROM t LIMIT 5;  -- exclude a list
+SELECT COLUMNS('^(name|city|note)$') FROM t LIMIT 5;  -- names matching a regex
+SELECT COLUMNS(lambda c: c NOT ILIKE '%name%') FROM t LIMIT 5;  -- exclude by a name pattern
+SELECT * ILIKE '%name%' FROM t LIMIT 5;  -- names matching a LIKE pattern
+SELECT COLUMNS(lambda c: c ILIKE '%name%') FROM t LIMIT 5;  -- any condition on the name
+SELECT COLUMNS('(?i)name') AS 'my_\0' FROM t LIMIT 5;  -- rename what matched
+-- find columns by name or type
+SELECT column_name, column_type FROM (DESCRIBE t) WHERE column_name ILIKE '%name%';
+SELECT column_name, column_type FROM (DESCRIBE t) WHERE column_type = 'VARCHAR';
+-- null counts, min and max of every column; a sample keeps it fast on big files
+SUMMARIZE (FROM t USING SAMPLE 1%);
+-- nested columns are wide: take just a part
+SELECT emails[1] AS first_item, len(emails) AS n FROM t LIMIT 5;  -- list: first item, length
+
+-- ▶ Exact substring in name (case-sensitive)
+SELECT * FROM t WHERE contains("name", 'foo');
+SELECT * FROM t WHERE "name" = 'foo';  -- the whole value is exactly that
+SELECT count(*) FROM t WHERE contains("name", 'foo');
+SELECT * FROM t WHERE contains(lower("name"), lower('foo'));  -- same, ignoring case
+
+-- ▶ Exact substring in all columns
+SELECT * FROM t WHERE contains(concat_ws(chr(31), *COLUMNS(*)), 'foo');
+SELECT count(*) FROM t WHERE contains(concat_ws(chr(31), *COLUMNS(*)), 'foo');
+-- spelled out (drop the lines you don't need):
+SELECT * FROM t WHERE
+     contains(id::VARCHAR, 'foo')
+  OR contains("name", 'foo')
+  OR contains(city, 'foo')
+  OR contains(note, 'foo')
+  OR contains(emails::VARCHAR, 'foo')
+  OR contains(phones::VARCHAR, 'foo')
+  OR contains(attrs::VARCHAR, 'foo')
+  OR contains(score::VARCHAR, 'foo');
+
+-- ▶ LIKE (case-sensitive) and ILIKE (any case) with %wildcards%
+SELECT * FROM t WHERE "name" LIKE '%foo%';  -- contains
+SELECT * FROM t WHERE "name" ILIKE '%foo%';  -- contains, any case
+SELECT * FROM t WHERE "name" ILIKE 'foo%';  -- starts with
+SELECT * FROM t WHERE "name" ILIKE '%foo';  -- ends with
+SELECT * FROM t WHERE "name" ILIKE '%foo%bar%';  -- foo ... then later bar
+SELECT * FROM t WHERE "name" NOT ILIKE '%foo%';  -- does not contain
+SELECT * FROM t WHERE "name" LIKE '%50\%%' ESCAPE '\';  -- a literal % or _: escape it
+-- several columns (name, city, note):
+SELECT * FROM t WHERE "name" ILIKE '%foo%'
+   OR city ILIKE '%foo%'
+   OR note ILIKE '%foo%';
+-- all columns:
+SELECT * FROM t WHERE concat_ws(chr(31), *COLUMNS(*)) ILIKE '%foo%';
+
+-- ▶ Regex (RE2) with OR / AND in name
+SELECT * FROM t WHERE regexp_matches("name", 'foo|bar');  -- foo OR bar
+SELECT * FROM t WHERE regexp_matches("name", 'foo|bar', 'i');  -- same, any case
+SELECT * FROM t WHERE regexp_matches("name", 'foo', 'i')
+  AND regexp_matches("name", 'bar', 'i');  -- foo AND bar, any order
+SELECT * FROM t WHERE regexp_matches("name", 'foo.*bar', 'i');  -- foo then bar
+SELECT * FROM t WHERE regexp_matches("name", '\bfoo\b', 'i');  -- whole word only
+SELECT * FROM t WHERE regexp_matches("name", '^foo');  -- starts with
+SELECT regexp_extract("name", 'foo\w*', 0) AS hit, * FROM t WHERE regexp_matches("name", 'foo');  -- show what matched
+
+-- ▶ Regex across several columns (name, city, note)
+SELECT * FROM t WHERE regexp_matches("name", 'foo|bar', 'i')
+   OR regexp_matches(city, 'foo|bar', 'i')
+   OR regexp_matches(note, 'foo|bar', 'i');  -- any of them has foo OR bar
+SELECT * FROM t WHERE regexp_matches("name", 'foo', 'i')
+  AND regexp_matches(city, 'bar', 'i');  -- name has foo AND city has bar
+SELECT * FROM t WHERE regexp_matches(concat_ws(chr(31), "name", city, note), 'foo', 'i')
+  AND regexp_matches(concat_ws(chr(31), "name", city, note), 'bar', 'i');  -- foo AND bar anywhere in these
+-- all columns:
+SELECT * FROM t WHERE regexp_matches(concat_ws(chr(31), *COLUMNS(*)), 'foo|bar', 'i');
+
+-- ▶ Save what you found
+COPY (SELECT * FROM t WHERE contains("name", 'foo')) TO 'found.csv' (HEADER);
+COPY (SELECT * FROM t WHERE contains("name", 'foo')) TO 'found.parquet' (FORMAT parquet);

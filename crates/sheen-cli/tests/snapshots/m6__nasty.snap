@@ -1,0 +1,112 @@
+---
+source: crates/sheen-cli/tests/m6.rs
+expression: body
+---
+-- ▶ Start: open the DuckDB shell and make a short name for the file
+duckdb
+CREATE OR REPLACE VIEW t AS SELECT * FROM read_parquet('DIR/it''s [[]1].parquet');
+-- or one query from a terminal, without the DuckDB shell:
+duckdb -c "SELECT count(*) FROM read_parquet('DIR/it''s [[]1].parquet')"
+
+-- ▶ Columns (7)
+--    1  Имя                 VARCHAR
+--    2  order               VARCHAR
+--    3  it's                VARCHAR
+--    4  a DROP TABLE t; --  VARCHAR
+--    5  q"uote              BIGINT
+--    6  raw                 BLOB
+--    7  geo                 STRUCT(city VARCHAR)
+
+-- ▶ Basics
+DESCRIBE t;
+SELECT count(*) FROM t;
+SELECT * FROM t LIMIT 20;
+SELECT "Имя", count(*) AS n FROM t GROUP BY ALL ORDER BY n DESC LIMIT 20;  -- top values
+
+-- ▶ Wide tables: seeing many columns
+-- shell display: these commands go on their own line, without ; or a comment
+-- one row per column, best for wide tables; .rows flips back
+.columns
+-- or one 'column = value' per line; .mode duckbox goes back
+.mode line
+-- the previous result again, without hidden columns
+.last
+-- use the whole width of the terminal before hiding columns
+.maxwidth 0
+-- open the next result in your spreadsheet app
+.excel
+-- pick columns by name instead of typing them all
+SELECT * EXCLUDE (raw, geo) FROM t LIMIT 5;
+SELECT COLUMNS(lambda c: c NOT IN ('raw', 'geo')) FROM t LIMIT 5;  -- exclude a list
+SELECT COLUMNS('^(Имя|order|it''s)$') FROM t LIMIT 5;  -- names matching a regex
+SELECT COLUMNS(lambda c: c NOT ILIKE '%имя%') FROM t LIMIT 5;  -- exclude by a name pattern
+SELECT * ILIKE '%имя%' FROM t LIMIT 5;  -- names matching a LIKE pattern
+SELECT COLUMNS(lambda c: c ILIKE '%имя%') FROM t LIMIT 5;  -- any condition on the name
+SELECT COLUMNS('(?i)имя') AS 'my_\0' FROM t LIMIT 5;  -- rename what matched
+-- find columns by name or type
+SELECT column_name, column_type FROM (DESCRIBE t) WHERE column_name ILIKE '%имя%';
+SELECT column_name, column_type FROM (DESCRIBE t) WHERE column_type = 'VARCHAR';
+-- null counts, min and max of every column; a sample keeps it fast on big files
+SUMMARIZE (FROM t USING SAMPLE 1%);
+-- nested columns are wide: take just a part
+SELECT unnest(geo) FROM t LIMIT 5;  -- struct fields as columns
+
+-- ▶ Exact substring in Имя (case-sensitive)
+SELECT * FROM t WHERE contains("Имя", 'иван');
+SELECT * FROM t WHERE "Имя" = 'иван';  -- the whole value is exactly that
+SELECT count(*) FROM t WHERE contains("Имя", 'иван');
+SELECT * FROM t WHERE contains(lower("Имя"), lower('иван'));  -- same, ignoring case
+
+-- ▶ Exact substring in all columns
+SELECT * FROM t WHERE contains(concat_ws(chr(31), *COLUMNS(*)), 'иван');
+SELECT count(*) FROM t WHERE contains(concat_ws(chr(31), *COLUMNS(*)), 'иван');
+-- spelled out (drop the lines you don't need):
+SELECT * FROM t WHERE
+     contains("Имя", 'иван')
+  OR contains("order", 'иван')
+  OR contains("it's", 'иван')
+  OR contains("a
+DROP TABLE t; --", 'иван')
+  OR contains("q""uote"::VARCHAR, 'иван')
+  OR contains(raw::VARCHAR, 'иван')
+  OR contains(geo::VARCHAR, 'иван');
+
+-- ▶ LIKE (case-sensitive) and ILIKE (any case) with %wildcards%
+SELECT * FROM t WHERE "Имя" LIKE '%иван%';  -- contains
+SELECT * FROM t WHERE "Имя" ILIKE '%иван%';  -- contains, any case
+SELECT * FROM t WHERE "Имя" ILIKE 'иван%';  -- starts with
+SELECT * FROM t WHERE "Имя" ILIKE '%иван';  -- ends with
+SELECT * FROM t WHERE "Имя" ILIKE '%иван%a.b%';  -- иван ... then later a.b
+SELECT * FROM t WHERE "Имя" NOT ILIKE '%иван%';  -- does not contain
+SELECT * FROM t WHERE "Имя" LIKE '%50\%%' ESCAPE '\';  -- a literal % or _: escape it
+-- several columns (Имя, order, it's):
+SELECT * FROM t WHERE "Имя" ILIKE '%иван%'
+   OR "order" ILIKE '%иван%'
+   OR "it's" ILIKE '%иван%';
+-- all columns:
+SELECT * FROM t WHERE concat_ws(chr(31), *COLUMNS(*)) ILIKE '%иван%';
+
+-- ▶ Regex (RE2) with OR / AND in Имя
+SELECT * FROM t WHERE regexp_matches("Имя", 'иван|a\.b');  -- иван OR a.b
+SELECT * FROM t WHERE regexp_matches("Имя", 'иван|a\.b', 'i');  -- same, any case
+SELECT * FROM t WHERE regexp_matches("Имя", 'иван', 'i')
+  AND regexp_matches("Имя", 'a\.b', 'i');  -- иван AND a.b, any order
+SELECT * FROM t WHERE regexp_matches("Имя", 'иван.*a\.b', 'i');  -- иван then a.b
+SELECT * FROM t WHERE regexp_matches("Имя", '(^|[^\pL\pN_])иван($|[^\pL\pN_])', 'i');  -- whole word only
+SELECT * FROM t WHERE regexp_matches("Имя", '^иван');  -- starts with
+SELECT regexp_extract("Имя", 'иван[\pL\pN_]*', 0) AS hit, * FROM t WHERE regexp_matches("Имя", 'иван');  -- show what matched
+
+-- ▶ Regex across several columns (Имя, order, it's)
+SELECT * FROM t WHERE regexp_matches("Имя", 'иван|a\.b', 'i')
+   OR regexp_matches("order", 'иван|a\.b', 'i')
+   OR regexp_matches("it's", 'иван|a\.b', 'i');  -- any of them has иван OR a.b
+SELECT * FROM t WHERE regexp_matches("Имя", 'иван', 'i')
+  AND regexp_matches("order", 'a\.b', 'i');  -- Имя has иван AND order has a.b
+SELECT * FROM t WHERE regexp_matches(concat_ws(chr(31), "Имя", "order", "it's"), 'иван', 'i')
+  AND regexp_matches(concat_ws(chr(31), "Имя", "order", "it's"), 'a\.b', 'i');  -- иван AND a.b anywhere in these
+-- all columns:
+SELECT * FROM t WHERE regexp_matches(concat_ws(chr(31), *COLUMNS(*)), 'иван|a\.b', 'i');
+
+-- ▶ Save what you found
+COPY (SELECT * FROM t WHERE contains("Имя", 'иван')) TO 'found.csv' (HEADER);
+COPY (SELECT * FROM t WHERE contains("Имя", 'иван')) TO 'found.parquet' (FORMAT parquet);
