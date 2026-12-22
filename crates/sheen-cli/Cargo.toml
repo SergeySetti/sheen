@@ -53,5 +53,14 @@ serde_json.workspace = true
 tempfile.workspace = true
 zstd.workspace = true
 
+# `cargo binstall sheen-cli` downloads the files of the GitHub release instead of compiling.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/sheen-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "sheen-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
 [lints]
 workspace = true

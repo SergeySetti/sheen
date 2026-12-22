@@ -225,7 +225,14 @@ brew tap SergeySetti/sheen https://github.com/SergeySetti/sheen
 brew install sheen
 ```
 
-**Cargo** (Rust 1.89 or newer and a C compiler):
+**Cargo, without compiling** (needs [cargo-binstall](https://github.com/cargo-bins/cargo-binstall);
+from 0.2.0 on):
+
+```sh
+cargo binstall sheen-cli
+```
+
+**Cargo, from source** (Rust 1.89 or newer and a C compiler):
 
 ```sh
 cargo install sheen-cli                    # the binary is `sheen`
