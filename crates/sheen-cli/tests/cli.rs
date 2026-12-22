@@ -9,7 +9,7 @@ const SUBCOMMANDS: [&str; 9] = [
 
 fn sheen() -> Command {
     let mut c = Command::cargo_bin("sheen").unwrap();
-    c.env("SHEEN_HISTORY", "off");
+    c.env("SHEEN_HISTORY", "off").env("SHEEN_CONFIG", "off");
     c
 }
 

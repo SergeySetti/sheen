@@ -5,6 +5,8 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, bail};
 use serde::Serialize;
@@ -16,7 +18,7 @@ use sheen_core::path;
 
 use crate::cli::{FixUtf8Args, GlobalOpts};
 use crate::text;
-use crate::ui::{Ui, show};
+use crate::ui::{Done, Ui, show};
 
 #[derive(Debug, Serialize)]
 struct Summary {
@@ -92,14 +94,16 @@ fn transcode(
     enc: TextEncoding,
     ui: Ui,
 ) -> anyhow::Result<(u64, u64, u64)> {
-    let mut opened = compress::open(input)?;
+    let counter = Arc::new(AtomicU64::new(0));
+    let mut opened = compress::open_counted(input, Some(counter.clone()))?;
     let f = File::create(part).with_context(|| show(part))?;
     let mut w = BufWriter::with_capacity(4 << 20, f);
     let mut dec = Decoder::new(enc);
     let mut buf = vec![0u8; 16 << 20];
     let mut out = String::new();
     let (mut read, mut written) = (0u64, 0u64);
-    let mut next_report = 1u64 << 30;
+    let bar = ui.bar();
+    let total = compress::stat(input).0;
     loop {
         let n = compress::read_full(&mut *opened.reader as &mut dyn Read, &mut buf)
             .map_err(|e| sheen_core::Error::io(input, e))?;
@@ -108,15 +112,14 @@ fn transcode(
         w.write_all(out.as_bytes()).with_context(|| show(part))?;
         read += n as u64;
         written += out.len() as u64;
-        if read >= next_report {
-            ui.progress(format!("{} read...", bytes(read)));
-            next_report += 1 << 30;
-        }
+        bar.update(Done::Bytes(counter.load(Ordering::Relaxed), total), || {
+            format!("{} replaced", thousands(dec.replacements()))
+        });
         if n == 0 {
             break;
         }
     }
-    ui.progress_done();
+    drop(bar);
     let f = w
         .into_inner()
         .map_err(|e| e.into_error())

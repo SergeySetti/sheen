@@ -1,23 +1,26 @@
-//! `sheen convert`: CSV, TSV, JSON, JSON Lines, PostgreSQL COPY text and SQLite to Parquet.
+//! `sheen convert`: CSV, TSV, JSON, JSON Lines, PostgreSQL COPY text, SQLite and
+//! MySQL dumps to Parquet.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use serde_json::json;
+use sheen_core::compress;
 use sheen_core::dialect::{self, Dialect};
-use sheen_core::encoding::{self, ScanOptions, TextScan};
+use sheen_core::encoding::{self, ScanOptions, TextEncoding, TextScan};
 use sheen_core::expand::Archives;
 use sheen_core::fmt::{bytes, thousands};
 use sheen_core::sniff::{self, FileKind, TextFormat};
 use sheen_formats::convert::{
-    self, Codec, ConvertOptions, Layout, Partitions, SqliteSource, Summary, TextInput,
+    self, Codec, ConvertOptions, Layout, MysqlJob, MysqlTarget, Partitions, SqliteSource, Summary,
+    TextInput,
 };
 
 use crate::cli::{Compression, ConvertArgs, Format, GlobalOpts};
 use crate::inputs;
 use crate::text;
-use crate::ui::{self, Ui, show};
+use crate::ui::{self, Bar, Done, Ui, show};
 
 /// One input, read and understood.
 struct Prepared {
@@ -47,7 +50,7 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
     if inputs.files.is_empty() {
         bail!("no input files");
     }
-    let (mut dbs, mut texts) = (Vec::new(), Vec::new());
+    let (mut dbs, mut texts, mut dumps) = (Vec::new(), Vec::new(), Vec::new());
     for f in inputs.files {
         match text::probe(&f) {
             Ok((FileKind::Sqlite, comp)) => match text::require_plain(&f, FileKind::Sqlite, comp) {
@@ -57,26 +60,46 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
                     failed += 1;
                 }
             },
-            Ok(_) => texts.push(f),
+            Ok((kind, _)) => match mysql_input(&f, kind, args) {
+                Ok(Some(d)) => dumps.push(d),
+                Ok(None) => texts.push(f),
+                Err(e) => {
+                    ui.error(ui::about(&f, &e));
+                    failed += 1;
+                }
+            },
             Err(e) => {
                 ui.error(ui::about(&f, &e));
                 failed += 1;
             }
         }
     }
-    if dbs.is_empty() && (!args.table.is_empty() || args.query.is_some() || args.list_tables) {
-        bail!("--table, -q and --list-tables are for SQLite databases, and no input is one");
+    if dbs.is_empty() && args.query.is_some() {
+        bail!("-q is for SQLite databases, and no input is one");
+    }
+    if dbs.is_empty() && dumps.is_empty() && (!args.table.is_empty() || args.list_tables) {
+        bail!(
+            "--table and --list-tables are for SQLite databases and MySQL dumps, and no input \
+             is one"
+        );
+    }
+    if args.resume && !dumps.is_empty() {
+        bail!("--resume can't continue a MySQL dump; use --force to start over");
     }
     if args.list_tables {
         for db in &dbs {
-            list_tables(db, ui)?;
+            list_tables(db, &convert::list_tables(db)?, ui)?;
+        }
+        for d in &dumps {
+            list_tables(&d.path, &convert::list_mysql_tables(d)?, ui)?;
         }
         return Ok(ExitCode::SUCCESS);
     }
-    if !dbs.is_empty() && !texts.is_empty() && is_file_target(args.output.as_deref()) {
+    let kinds = [dbs.is_empty(), texts.is_empty(), dumps.is_empty()];
+    if kinds.iter().filter(|none| !**none).count() > 1 && is_file_target(args.output.as_deref()) {
         bail!(
-            "-o FILE takes one kind of input, but there are SQLite databases and text files; \
-             convert them separately, or give -o a folder"
+            "-o FILE takes one kind of input, but there are several among SQLite databases, \
+             MySQL dumps and other text files; convert them separately, or give -o a folder"
         );
     }
 
@@ -91,6 +114,7 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
             }
         }
     }
+    work.extend(mysql_jobs(dumps, args));
     if !texts.is_empty() {
         for (files, out) in jobs(&texts, args.output.as_deref())? {
             work.push(Job::Text(files, out));
@@ -107,11 +131,16 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
     }
     for j in work {
         let r = match &j {
-            Job::Text(files, out) => convert_one(files, out, args, parts, global, ui),
-            Job::Sqlite(db, src, out) => convert_sqlite(db, src, out, args, parts, global, ui),
+            Job::Text(files, out) => {
+                convert_one(files, out, args, parts, global, ui).map(|s| s.rejects)
+            }
+            Job::Sqlite(db, src, out) => {
+                convert_sqlite(db, src, out, args, parts, global, ui).map(|s| s.rejects)
+            }
+            Job::Mysql(inputs, out) => convert_mysql(inputs, out, args, parts, global, ui),
         };
         match r {
-            Ok(s) => rejects += s.rejects,
+            Ok(n) => rejects += n,
             Err(e) => {
                 ui.error(format!("{e:#}"));
                 failed += 1;
@@ -131,12 +160,14 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
 enum Job {
     Text(Vec<PathBuf>, PathBuf),
     Sqlite(PathBuf, SqliteSource, PathBuf),
+    Mysql(Vec<TextInput>, MysqlTarget),
 }
 
 impl Job {
     fn output(&self) -> &Path {
         match self {
             Self::Text(_, o) | Self::Sqlite(_, _, o) => o,
+            Self::Mysql(_, MysqlTarget::File(o) | MysqlTarget::Folder(o)) => o,
         }
     }
 }
@@ -271,29 +302,27 @@ fn options(
     }
 }
 
-fn show_progress(ui: Ui, p: convert::Progress) {
-    let pct = if p.bytes_total > 0 {
-        format!(
-            "{:3.0}% {} / {} · ",
-            p.bytes_read as f64 * 100.0 / p.bytes_total as f64,
-            bytes(p.bytes_read),
-            bytes(p.bytes_total)
-        )
-    } else {
-        String::new()
+fn show_progress(bar: &Bar, p: convert::Progress) {
+    let done = match p.rows_total {
+        Some(t) => Done::Count(p.rows, t),
+        None => Done::Bytes(p.bytes_read, p.bytes_total),
     };
-    let rows = match p.rows_total {
-        Some(t) => format!("{} / {} rows", thousands(p.rows), thousands(t)),
-        None => format!("{} rows", thousands(p.rows)),
-    };
-    ui.progress(format!("{pct}{rows} · {} rejects", thousands(p.rejects)));
+    bar.update(done, || {
+        let rows = match p.rows_total {
+            Some(_) => "rows".to_string(),
+            None => format!("{} rows", thousands(p.rows)),
+        };
+        match p.rejects {
+            0 => rows,
+            n => format!("{rows}  {} rejected", thousands(n)),
+        }
+    });
 }
 
 /// `--list-tables`: one line per table or view on stdout.
-fn list_tables(db: &Path, ui: Ui) -> anyhow::Result<()> {
-    let tables = convert::list_tables(db)?;
+fn list_tables(db: &Path, tables: &[convert::TableInfo], ui: Ui) -> anyhow::Result<()> {
     if ui.jsonl {
-        for t in &tables {
+        for t in tables {
             println!(
                 "{}",
                 serde_json::to_string(&json!({ "file": show(db), "table": t }))?
@@ -311,7 +340,7 @@ fn list_tables(db: &Path, ui: Ui) -> anyhow::Result<()> {
         .max()
         .unwrap_or(0);
     println!("{}", show(db));
-    for t in &tables {
+    for t in tables {
         println!(
             "  {:<w$}  {:<5}  {:>14} rows  {:>4} columns",
             t.name,
@@ -370,26 +399,104 @@ fn sqlite_jobs(db: &Path, args: &ConvertArgs) -> anyhow::Result<Vec<Job>> {
     Ok(tables
         .into_iter()
         .map(|t| {
-            let out = dir.join(format!("{}.parquet", safe_file_name(&t)));
+            let out = dir.join(format!("{}.parquet", sheen_core::path::safe_file_name(&t)));
             Job::Sqlite(db.to_path_buf(), SqliteSource::Table(t), out)
         })
         .collect())
 }
 
-/// A table name as a file name: characters Windows forbids become `_`.
-fn safe_file_name(name: &str) -> String {
-    let s: String = name
-        .chars()
-        .map(|c| {
-            if "<>:\"/\\|?*".contains(c) || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let s = s.trim_matches([' ', '.']).to_string();
-    if s.is_empty() { "table".into() } else { s }
+/// The input if it is a MySQL dump, by `-f` or by how it starts.
+fn mysql_input(
+    path: &Path,
+    kind: FileKind,
+    args: &ConvertArgs,
+) -> anyhow::Result<Option<TextInput>> {
+    if kind != FileKind::Text || !matches!(args.format, None | Some(Format::Mysql)) {
+        return Ok(None);
+    }
+    let (_, start) = compress::peek(path, 64 << 10)?;
+    let start = String::from_utf8_lossy(&start);
+    if args.format.is_none() && sniff::text_format(path, &start, false) != TextFormat::Mysql {
+        return Ok(None);
+    }
+    let forced = text::encoding(args.text.from.as_deref())?;
+    // Raw bytes of BLOB columns would mislead the detection, and most dumps say what they are.
+    let encoding = match forced {
+        None if start.contains("SET NAMES utf8") => TextEncoding::Utf8,
+        _ => {
+            let opts = ScanOptions {
+                forced,
+                ..Default::default()
+            };
+            encoding::scan(path, &opts)?.encoding
+        }
+    };
+    Ok(Some(TextInput {
+        path: path.to_path_buf(),
+        encoding,
+        skip_lines: 0,
+    }))
+}
+
+/// Which dumps go where. No `-o`: `<dump>_parquet/<table>.parquet` next to each dump. `-o
+/// FOLDER/`: every table of all dumps there. `-o FILE`: one table.
+fn mysql_jobs(dumps: Vec<TextInput>, args: &ConvertArgs) -> Vec<Job> {
+    if dumps.is_empty() {
+        return Vec::new();
+    }
+    match &args.output {
+        Some(o) if is_file_target(Some(o)) => {
+            vec![Job::Mysql(dumps, MysqlTarget::File(o.clone()))]
+        }
+        Some(o) => vec![Job::Mysql(dumps, MysqlTarget::Folder(o.clone()))],
+        None => dumps
+            .into_iter()
+            .map(|d| {
+                let dir = text::tables_target(&d.path);
+                Job::Mysql(vec![d], MysqlTarget::Folder(dir))
+            })
+            .collect(),
+    }
+}
+
+/// Converts dumps in one run; returns the number of rejected rows.
+fn convert_mysql(
+    inputs: &[TextInput],
+    target: &MysqlTarget,
+    args: &ConvertArgs,
+    parts: Partitions,
+    global: &GlobalOpts,
+    ui: Ui,
+) -> anyhow::Result<u64> {
+    for i in inputs {
+        if let MysqlTarget::File(o) = target
+            && text::same_file(&i.path, o)
+        {
+            bail!("{}: the output would overwrite the input", show(o));
+        }
+        ui.info(format!(
+            "{}: MySQL dump, {}",
+            show(&i.path),
+            i.encoding.name()
+        ));
+    }
+    let job = MysqlJob {
+        inputs: inputs.to_vec(),
+        target: target.clone(),
+        tables: args.table.clone(),
+        names: args.names.clone(),
+        force: args.force,
+    };
+    let opts = options(args, parts, global, false, String::new());
+    let bar = ui.bar();
+    let all = convert::run_mysql(&job, &opts, &mut |p| show_progress(&bar, p));
+    drop(bar);
+    let all = all?;
+    for (i, s) in all.iter().enumerate() {
+        // The times are those of the whole run: once is enough.
+        report(s, global.stats && i + 1 == all.len(), ui)?;
+    }
+    Ok(all.iter().map(|s| s.rejects).sum())
 }
 
 fn convert_sqlite(
@@ -414,10 +521,11 @@ fn convert_sqlite(
     };
     ui.info(format!("{}: SQLite, {what}", show(db)));
     let opts = options(args, parts, global, false, String::new());
-    let s = convert::run_sqlite(db, src, out, &opts, &mut |p| show_progress(ui, p));
-    ui.progress_done();
+    let bar = ui.bar();
+    let s = convert::run_sqlite(db, src, out, &opts, &mut |p| show_progress(&bar, p));
+    drop(bar);
     let s = s?;
-    report(&s, global, ui)?;
+    report(&s, global.stats, ui)?;
     Ok(s)
 }
 
@@ -489,14 +597,17 @@ fn convert_one(
     let opts = options(args, parts, global, is_pgcopy, first.preamble.clone());
     let inputs: Vec<TextInput> = prepared.iter().map(|p| p.input.clone()).collect();
     let layout = first.layout.clone();
-    let s = convert::run(&inputs, &layout, out, &opts, &mut |p| show_progress(ui, p));
-    ui.progress_done();
+    let bar = ui.bar();
+    let s = convert::run(&inputs, &layout, out, &opts, &mut |p| {
+        show_progress(&bar, p)
+    });
+    drop(bar);
     let s = s?;
-    report(&s, global, ui)?;
+    report(&s, global.stats, ui)?;
     Ok(s)
 }
 
-fn report(s: &Summary, global: &GlobalOpts, ui: Ui) -> anyhow::Result<()> {
+fn report(s: &Summary, stats: bool, ui: Ui) -> anyhow::Result<()> {
     if ui.jsonl {
         println!("{}", serde_json::to_string(&json!({ "convert": s }))?);
         return Ok(());
@@ -562,7 +673,7 @@ fn report(s: &Summary, global: &GlobalOpts, ui: Ui) -> anyhow::Result<()> {
     for n in notes {
         ui.info(format!("  {n}"));
     }
-    if global.stats {
+    if stats {
         let t = &s.timings;
         ui.info(format!(
             "  time: {:.2}s total; read+decode {:.2}s, parse {:.2}s (all workers), write {:.2}s; \
@@ -602,11 +713,7 @@ fn prepare(path: &Path, args: &ConvertArgs) -> anyhow::Result<Prepared> {
         Some(Format::Json) => TextFormat::Json,
         Some(Format::Pgcopy) => TextFormat::Pgcopy,
         Some(Format::Sqlite) => bail!("-f sqlite: not a SQLite database"),
-        Some(Format::Mysql) => {
-            return Err(
-                sheen_core::Error::NotImplemented("convert -f mysql (milestone M8)").into(),
-            );
-        }
+        Some(Format::Mysql) => TextFormat::Mysql,
     };
     let enc = st.label();
     let input = |skip_lines| TextInput {
@@ -615,6 +722,7 @@ fn prepare(path: &Path, args: &ConvertArgs) -> anyhow::Result<Prepared> {
         skip_lines,
     };
     match format {
+        TextFormat::Mysql => bail!("looks like a MySQL dump further down; add -f mysql"),
         TextFormat::Json => Ok(Prepared {
             input: input(0),
             layout: Layout::Json {

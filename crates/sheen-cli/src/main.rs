@@ -3,6 +3,7 @@
 mod analyze;
 mod cli;
 mod clipboard;
+mod config;
 mod convert;
 mod csv;
 mod fix_utf8;
@@ -11,6 +12,8 @@ mod head;
 mod history;
 mod inputs;
 mod ls;
+#[cfg(feature = "mongo")]
+mod mongo;
 mod render;
 mod schema;
 mod search;
@@ -22,13 +25,10 @@ mod ui;
 
 use std::process::ExitCode;
 
-use clap::Parser;
-
 use crate::cli::{Cli, Command};
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(&cli) {
+    match config::parse().and_then(|cli| run(&cli)) {
         Ok(code) => code,
         Err(e) => {
             // stdout carries results only; errors go to stderr.

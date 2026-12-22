@@ -2,6 +2,10 @@
 
 use std::io::IsTerminal;
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 
 use crate::cli::GlobalOpts;
 
@@ -23,27 +27,111 @@ impl Ui {
     /// A log line on stderr, unless `--silent`.
     pub(crate) fn info(&self, msg: impl std::fmt::Display) {
         if !self.silent {
-            eprintln!("{msg}");
+            above_bar(|| eprintln!("{msg}"));
         }
     }
 
     /// An error about one input; the command goes on with the others.
     pub(crate) fn error(&self, msg: impl std::fmt::Display) {
-        eprintln!("error: {msg}");
+        above_bar(|| eprintln!("error: {msg}"));
     }
 
-    /// Live progress on stderr: only when stderr is a terminal and not `--silent`.
-    pub(crate) fn progress(&self, msg: impl std::fmt::Display) {
-        if !self.silent && std::io::stderr().is_terminal() {
-            eprint!("\r{msg}\x1b[K");
+    /// Live progress on stderr: only when stderr is a terminal and not `--silent`. It is gone
+    /// when the returned value is dropped.
+    pub(crate) fn bar(&self) -> Bar {
+        if self.silent || !std::io::stderr().is_terminal() {
+            return Bar(None);
         }
+        let bar = new_bar(ProgressDrawTarget::stderr());
+        bar.enable_steady_tick(Duration::from_millis(120));
+        *shown() = Some(bar.clone());
+        Bar(Some(bar))
+    }
+}
+
+/// The bar on the screen, if any: other lines are printed above it.
+static SHOWN: Mutex<Option<ProgressBar>> = Mutex::new(None);
+
+fn shown() -> std::sync::MutexGuard<'static, Option<ProgressBar>> {
+    SHOWN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn above_bar(print: impl FnOnce()) {
+    match &*shown() {
+        Some(b) => b.suspend(print),
+        None => print(),
+    }
+}
+
+/// How far a command is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Done {
+    /// Bytes read, of all bytes.
+    Bytes(u64, u64),
+    /// Things done, of all of them.
+    Count(u64, u64),
+}
+
+/// A progress bar, or nothing where none is wanted.
+#[derive(Debug)]
+pub(crate) struct Bar(Option<ProgressBar>);
+
+impl Bar {
+    pub(crate) fn none() -> Self {
+        Self(None)
     }
 
-    pub(crate) fn progress_done(&self) {
-        if !self.silent && std::io::stderr().is_terminal() {
-            eprint!("\r\x1b[K");
+    pub(crate) fn is_shown(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(crate) fn update(&self, done: Done, msg: impl FnOnce() -> String) {
+        if let Some(b) = &self.0 {
+            set(b, done, msg());
         }
     }
+}
+
+impl Drop for Bar {
+    fn drop(&mut self) {
+        if let Some(b) = &self.0 {
+            shown().take();
+            b.finish_and_clear();
+        }
+    }
+}
+
+const SPINNER: &str = "{spinner:.cyan} {msg}  {elapsed}";
+const BYTES: &str = "[{bar:24.cyan/blue}] {percent:>3}%  {binary_bytes} / {binary_total_bytes}  \
+                     {msg}  {binary_bytes_per_sec}  {elapsed}, {eta} left";
+const COUNT: &str =
+    "[{bar:24.cyan/blue}] {percent:>3}%  {human_pos} / {human_len}  {msg}  {elapsed}, {eta} left";
+
+fn style(template: &str) -> ProgressStyle {
+    ProgressStyle::with_template(template)
+        .expect("a valid template")
+        .progress_chars("#>-")
+}
+
+fn new_bar(target: ProgressDrawTarget) -> ProgressBar {
+    ProgressBar::with_draw_target(None, target).with_style(style(SPINNER))
+}
+
+fn set(b: &ProgressBar, done: Done, msg: String) {
+    let (template, pos, len) = match done {
+        // Inputs of size 0 don't exist or don't say: no bar of nothing.
+        Done::Bytes(_, 0) | Done::Count(_, 0) => (SPINNER, 0, None),
+        Done::Bytes(n, all) => (BYTES, n, Some(all)),
+        Done::Count(n, all) => (COUNT, n, Some(all)),
+    };
+    if b.length() != len {
+        b.set_style(style(template));
+        if let Some(l) = len {
+            b.set_length(l);
+        }
+    }
+    b.set_message(msg);
+    b.set_position(pos);
 }
 
 /// A path as shown to the user (without the `\\?\` prefix on Windows).
@@ -80,6 +168,30 @@ pub(crate) fn quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bars() {
+        let term = indicatif::InMemoryTerm::new(4, 120);
+        let b = new_bar(ProgressDrawTarget::term_like(Box::new(term.clone())));
+        set(&b, Done::Bytes(512 << 10, 1 << 20), "7 rows".into());
+        b.force_draw();
+        let s = term.contents();
+        assert!(
+            s.starts_with("[############>-----------]  50%  512.00 KiB / 1.00 MiB  7 rows  "),
+            "{s}"
+        );
+        b.finish_and_clear();
+        assert_eq!(term.contents(), "");
+
+        let b = new_bar(ProgressDrawTarget::term_like(Box::new(term.clone())));
+        set(&b, Done::Bytes(5, 0), "3 rows".into());
+        b.force_draw();
+        assert!(
+            term.contents().contains(" 3 rows  0s"),
+            "{}",
+            term.contents()
+        );
+    }
 
     #[test]
     fn quoting() {

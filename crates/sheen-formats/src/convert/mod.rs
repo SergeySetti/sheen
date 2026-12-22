@@ -12,12 +12,14 @@
 //! the writer.
 //!
 //! SQLite tables go through the same writer stage (`output.rs`), read on one thread.
+//! MySQL dumps have a reader of their own (`mysql.rs`) and one writer per table.
 //! Partitioned runs write `NAME_<n>.parquet` and a resume sidecar after each part.
 
 mod block;
 mod columns;
 mod csv;
 mod jsonl;
+mod mysql;
 mod output;
 mod pipeline;
 mod resume;
@@ -29,6 +31,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use sheen_core::encoding::TextEncoding;
 
+pub use mysql::{MysqlJob, MysqlTarget, list_mysql_tables, mysql_tables_in, run_mysql};
 pub use output::part_name;
 pub use pipeline::run;
 pub use resume::{Checkpoint, load as load_checkpoint, progress_path};

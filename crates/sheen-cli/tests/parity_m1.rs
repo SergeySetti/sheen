@@ -23,7 +23,7 @@ fn parity() -> serde_json::Map<String, Value> {
 
 fn sheen() -> Command {
     let mut c = Command::cargo_bin("sheen").unwrap();
-    c.env("SHEEN_HISTORY", "off");
+    c.env("SHEEN_HISTORY", "off").env("SHEEN_CONFIG", "off");
     c
 }
 

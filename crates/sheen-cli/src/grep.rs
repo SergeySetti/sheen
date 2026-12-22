@@ -5,9 +5,9 @@ use std::fs::File;
 use std::io::{BufWriter, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use serde_json::json;
@@ -20,7 +20,7 @@ use sheen_search::grep::{Counts, Grep};
 use sheen_search::{Mode, Query};
 
 use crate::cli::{GlobalOpts, GrepArgs};
-use crate::ui::{Ui, show};
+use crate::ui::{Bar, Done, Ui, show};
 use crate::{csv, inputs, text};
 
 /// On a terminal, a longer line is cut to the part around the match.
@@ -51,6 +51,8 @@ struct Search<'a> {
     filter: Option<Filter>,
     sink: Mutex<Sink>,
     stop: AtomicBool,
+    /// Bytes read from disk, for the progress bar.
+    read: Arc<AtomicU64>,
     ui: Ui,
     /// Files named by the user: what can't be searched there is an error, not a note.
     named: &'a [PathBuf],
@@ -130,6 +132,7 @@ pub(crate) fn run(args: &GrepArgs, global: &GlobalOpts) -> anyhow::Result<ExitCo
             error: None,
         }),
         stop: AtomicBool::new(args.limit == Some(0)),
+        read: Arc::default(),
         ui,
         named: &inputs.named,
     };
@@ -147,9 +150,24 @@ pub(crate) fn run(args: &GrepArgs, global: &GlobalOpts) -> anyhow::Result<ExitCo
         failed: inputs.failed,
         ..Default::default()
     });
+    // Matches on the terminal and a bar would get in each other's way.
+    let bar = if search.terminal || (out.is_none() && std::io::stdout().is_terminal()) {
+        Bar::none()
+    } else {
+        ui.bar()
+    };
+    let total = if bar.is_shown() {
+        inputs.files.iter().map(|f| compress::stat(f).0).sum()
+    } else {
+        0
+    };
     std::thread::scope(|s| {
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
         for _ in 0..threads {
-            s.spawn(|| {
+            let done_tx = done_tx.clone();
+            let (search, inputs, next, tally) = (&search, &inputs, &next, &tally);
+            s.spawn(move || {
+                let _done = done_tx;
                 let mut t = Tally::default();
                 while !search.stop.load(Ordering::Relaxed)
                     && let Some(f) = inputs.files.get(next.fetch_add(1, Ordering::Relaxed))
@@ -164,7 +182,19 @@ pub(crate) fn run(args: &GrepArgs, global: &GlobalOpts) -> anyhow::Result<ExitCo
                 all.failed += t.failed;
             });
         }
+        drop(done_tx);
+        // Ends when the last worker drops its sender.
+        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            done_rx.recv_timeout(Duration::from_millis(200))
+        {
+            let read = search.read.load(Ordering::Relaxed);
+            bar.update(Done::Bytes(read, total), || {
+                let sink = search.sink.lock().expect("no panic while held");
+                format!("{} matching lines", thousands(sink.written))
+            });
+        }
     });
+    drop(bar);
 
     let t = tally.into_inner().expect("workers are done");
     let mut sink = search.sink.into_inner().expect("workers are done");
@@ -234,13 +264,13 @@ impl Search<'_> {
             && (container::has_archive_name(path) || self.named.iter().any(|n| n == path))
             && matches!(container::detect(path), Ok(Some(Kind::CompressedTar)));
         if !streamed {
-            match compress::open(path) {
+            match compress::open_counted(path, Some(self.read.clone())) {
                 Ok(mut o) => self.text(path, &mut o.reader, t),
                 Err(e) => self.fail(&e, t),
             }
             return;
         }
-        let r = container::stream(path, |name, _, data| {
+        let r = container::stream(path, Some(self.read.clone()), |name, _, data| {
             if self
                 .filter
                 .as_ref()

@@ -52,7 +52,7 @@ pub(crate) fn run(args: &TorrentArgs, global: &GlobalOpts) -> anyhow::Result<Exi
     if !jsonl {
         csv::row(&mut out, &COLUMNS);
     }
-    let mut torrents = 0;
+    let mut torrents: Vec<Torrent> = Vec::new();
     for f in &inputs.files {
         // In folders and archives, only what is called a torrent.
         let is_torrent = f
@@ -63,7 +63,6 @@ pub(crate) fn run(args: &TorrentArgs, global: &GlobalOpts) -> anyhow::Result<Exi
         }
         match read(f) {
             Ok(t) => {
-                torrents += 1;
                 list(&t, args.padding, jsonl, &mut out);
                 let files = t.files.iter().filter(|x| args.padding || !x.padding);
                 let (n, size) =
@@ -77,6 +76,7 @@ pub(crate) fn run(args: &TorrentArgs, global: &GlobalOpts) -> anyhow::Result<Exi
                     thousands(size),
                     t.info_hash()
                 ));
+                torrents.push(t);
             }
             Err(e) => {
                 ui.error(about(f, &e));
@@ -84,7 +84,7 @@ pub(crate) fn run(args: &TorrentArgs, global: &GlobalOpts) -> anyhow::Result<Exi
             }
         }
     }
-    if torrents == 0 {
+    if torrents.is_empty() {
         if failed == 0 {
             bail!("no .torrent files found");
         }
@@ -102,6 +102,8 @@ pub(crate) fn run(args: &TorrentArgs, global: &GlobalOpts) -> anyhow::Result<Exi
             r => r?,
         },
     }
+    #[cfg(feature = "mongo")]
+    crate::mongo::torrents(&args.mongo, &torrents, args.padding, ui)?;
     Ok(if failed > 0 {
         ExitCode::FAILURE
     } else {

@@ -51,6 +51,22 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
 
+  mongo:
+    name: MongoDB sink (ubuntu)
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+    env:
+      SHEEN_TEST_MONGO_URI: mongodb://localhost:27017
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p sheen-cli --features mongo --locked --test m8 -- --ignored mongo
+
   msrv:
     name: MSRV build (ubuntu)
     runs-on: ubuntu-latest

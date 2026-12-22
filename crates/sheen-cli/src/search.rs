@@ -1,7 +1,7 @@
 //! `sheen search`: find rows across Parquet files, in parallel over row groups.
 
 use std::collections::HashSet;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ use crate::cli::{GlobalOpts, SearchArgs};
 use crate::inputs;
 use crate::render;
 use crate::text;
-use crate::ui::{Ui, show};
+use crate::ui::{Bar, Done, Ui, show};
 
 /// Exit code when nothing matched, as `grep` does it (docs/PLAN.md §3).
 const NO_MATCH: u8 = 3;
@@ -103,16 +103,23 @@ pub(crate) fn run(args: &SearchArgs, global: &GlobalOpts) -> anyhow::Result<Exit
     let labels: Vec<String> = plan.files.iter().map(|f| show(&f.path)).collect();
     let started = Instant::now();
     let mut last = Instant::now();
+    // Matches on the terminal and a bar would get in each other's way.
+    let bar = if args.output.is_some() || !std::io::stdout().is_terminal() {
+        ui.bar()
+    } else {
+        Bar::none()
+    };
     let mut progress = |p: &sheen_search::Progress| {
         if last.elapsed() >= Duration::from_millis(200) {
             last = Instant::now();
-            ui.progress(format!(
-                "{}/{} row groups, {} rows, {} matches",
-                thousands(p.row_groups_done as u64),
-                thousands(p.row_groups as u64),
-                thousands(p.rows_searched),
-                thousands(p.matches)
-            ));
+            let done = Done::Count(p.row_groups_done as u64, p.row_groups as u64);
+            bar.update(done, || {
+                format!(
+                    "row groups  {} rows  {} matches",
+                    thousands(p.rows_searched),
+                    thousands(p.matches)
+                )
+            });
         }
     };
 
@@ -130,7 +137,7 @@ pub(crate) fn run(args: &SearchArgs, global: &GlobalOpts) -> anyhow::Result<Exit
         }
         None => table(&plan, &labels, &mut progress),
     };
-    ui.progress_done();
+    drop(bar);
     let stats = match result {
         Ok(s) => s,
         Err(e) if broken_pipe(&e) => return Ok(ExitCode::SUCCESS),
