@@ -599,3 +599,13 @@ these errors, all fixed:
   rows themselves (`quoted_end` in `convert/csv.rs`). `"Acme" ltd` therefore keeps its quotes.
 - Junk right below the header made the header part of the preamble, and rows next to it.
 - `analyze --full` on a code page took 4.5 minutes for 10 GB; now 1.7.
+
+### 5.9 Release notes (M9)
+
+0.1.0 was released on 2026-12-22: 5 binaries on the Releases page, 5 crates on crates.io, and
+`Formula/sheen.rb` in this repository as a Homebrew tap (`formula.yml` installs it in CI).
+
+Known: the static Linux binaries are slow at parsing. On the 200 MB trial file the parse phase took
+10 to 11 s of worker time on Linux and 1 to 2 s on macOS and Windows, so `convert` took 3.2 to 3.4 s
+in all against 1.1 to 2.6 s. The likely cause is musl's memory allocator under many threads; not
+yet confirmed.
