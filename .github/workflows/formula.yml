@@ -1,0 +1,30 @@
+name: Homebrew formula
+
+on:
+  pull_request:
+    paths: ["Formula/**", ".github/workflows/formula.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: brew install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install and test from this checkout as a tap
+        run: |
+          command -v brew || eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          git switch -c tap-test
+          brew tap SergeySetti/sheen "$PWD"
+          brew install SergeySetti/sheen/sheen
+          brew test SergeySetti/sheen/sheen
+          sheen --version
