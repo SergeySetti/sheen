@@ -22,7 +22,9 @@ fn parity() -> serde_json::Map<String, Value> {
 }
 
 fn sheen() -> Command {
-    Command::cargo_bin("sheen").unwrap()
+    let mut c = Command::cargo_bin("sheen").unwrap();
+    c.env("SHEEN_HISTORY", "off");
+    c
 }
 
 /// Python codec name → the sheen encoding names that mean the same for this text.

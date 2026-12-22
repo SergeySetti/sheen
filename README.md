@@ -7,8 +7,8 @@ clean Parquet, then lets you inspect and search them.
 One tool, many subcommands: pipe-friendly, quiet when asked, JSON when asked, fast by default.
 Each format is plain Rust code behind a small trait.
 
-> Status: M2. `analyze`, `fix-utf8`, `head` and `schema` work; the other commands exist in
-> `sheen --help` but are not implemented yet. See [docs/PLAN.md](docs/PLAN.md).
+> Status: M6. Every command works except `torrent`, which exists in `sheen --help` but is not
+> implemented yet. See [docs/PLAN.md](docs/PLAN.md).
 
 ```
        __
@@ -59,9 +59,9 @@ and tell you exactly what it found.
 | `schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. SQLite: tables and declared types. Has `--filter` and `-j`. |
 | `head`     | First N rows of a Parquet file or SQLite table (`--table`), or first N lines of a text file in any encoding, compressed or not. |
 | `search`   | Substring, `a\|b` OR, `--exact`, `--prefix` or `--regex` search across many Parquet files, folders and globs, in parallel over row groups. Searches every text column by default, nested ones too; `-c emails.email` reaches into lists of structs. `-i`, `-n limit`, `--ordered`. Each match comes with `_file` and `_row`, as a table, `-j` JSON Lines, or `-o` CSV, JSON Lines or Parquet. `--exact` and `--prefix` skip row groups by statistics and bloom filters. Exit code 3 when nothing matched. |
-| `sheet`    | A ready-to-paste DuckDB SQL cheat sheet made for one specific Parquet file and its real column names, with sections like `like`, `regex` and `multi`. |
+| `sheet`    | A ready-to-paste DuckDB SQL cheat sheet made for one specific Parquet file and its real column names, with sections like `like`, `regex` and `multi` (`-s` picks some). Give one or two words to search for, `-c` for the main column and `-u a,b` for the several-columns examples. `-o` writes it to a file, `--copy` puts it on the clipboard, and `--run` runs the `basics` queries, or the `-s` sections, with the `duckdb` on your PATH. |
 | `torrent`  | List the files inside `.torrent` files (v1 and v2) as CSV or JSONL, with info-hash and sizes. |
-| `history`  | Past analyses, newest first. `@N` reopens one anywhere a path is expected: `sheen sheet @1`. |
+| `history`  | The last 40 files given by name to `analyze` or `sheet`, newest first. `@N` as an argument stands for one anywhere an input path is expected: `sheen sheet @1`. `--clear` deletes it; `--no-history` or `SHEEN_HISTORY=off` keeps files out of it. |
 
 ### Examples
 
@@ -106,6 +106,9 @@ find /data -name '*.parquet' | sheen search --silent "setti"
 
 # Cheat sheet for the file you just analyzed
 sheen sheet @1 alice bob -c name --copy
+
+# Run its regex queries right away
+sheen sheet @1 --run -s regex
 ```
 
 ### Common flags
@@ -160,7 +163,7 @@ flowchart TB
 `clap` (CLI) · `arrow` / `parquet` (arrow-rs) · `rayon` (parallelism) · `encoding_rs` + `chardetng`
 (encodings) · `csv` · `simd-json` / `serde_json` · `rusqlite` (bundled) · `flate2` / `zstd` ·
 `memchr` / `aho-corasick` / `regex` (search) · `indicatif` (progress) · `mongodb` (optional
-feature) · `arboard` (clipboard, optional).
+feature).
 
 ## Install
 
@@ -172,15 +175,15 @@ Prebuilt binaries for Windows, Linux and macOS will be on the Releases page.
 
 ## Roadmap
 
-- [ ] `analyze`: encoding, format and dialect detection with offsets of bad bytes
+- [x] `analyze`: encoding, format and dialect detection with offsets of bad bytes
 - [x] `convert`: csv / tsv / jsonl / pgcopy → Parquet, streaming, with preamble and header detection
 - [x] `convert`: json / sqlite sources, `--flatten`, partitions, resume
-- [ ] `fix-utf8`
-- [ ] `schema` and `head` (footer-only reader)
+- [x] `fix-utf8`
+- [x] `schema` and `head` (footer-only reader)
 - [x] `search`: parallel over row groups; statistics pruning for `--exact` / `--prefix`
-- [ ] `sheet`: DuckDB cheat sheets
+- [x] `sheet`: DuckDB cheat sheets
 - [ ] `torrent`
-- [ ] `history` and `@N`
+- [x] `history` and `@N`
 - [ ] MongoDB sink (cargo feature `mongo`)
 - [ ] Archives (zip, tar, tgz) as inputs: list, grep and convert members without unpacking
 - [ ] More sources: XLSX, MySQL dumps, `.sql` INSERT dumps

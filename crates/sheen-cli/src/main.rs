@@ -2,13 +2,17 @@
 
 mod analyze;
 mod cli;
+mod clipboard;
 mod convert;
 mod fix_utf8;
 mod head;
+mod history;
 mod inputs;
 mod render;
 mod schema;
 mod search;
+mod sheet;
+mod sheet_sql;
 mod text;
 mod ui;
 
@@ -39,8 +43,8 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
         Command::Head(a) => head::run(a, g),
         Command::Schema(a) => schema::run(a, g),
         Command::Search(a) => search::run(a, g),
-        Command::Sheet(_) | Command::Torrent(_) | Command::History(_) => {
-            Err(sheen_core::Error::NotImplemented(cli.command.name()).into())
-        }
+        Command::Sheet(a) => sheet::run(a, g),
+        Command::History(a) => history::run(a, g),
+        Command::Torrent(_) => Err(sheen_core::Error::NotImplemented(cli.command.name()).into()),
     }
 }

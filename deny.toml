@@ -6,6 +6,10 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # Unmaintained, not vulnerable. Remove once arrow no longer depends on it.
+    { id = "RUSTSEC-2026-0543", reason = "chrono comes from arrow; 60.2.0, the latest, still needs it" },
+]
 
 [licenses]
 version = 2

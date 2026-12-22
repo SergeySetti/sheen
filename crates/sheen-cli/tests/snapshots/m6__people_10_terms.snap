@@ -1,0 +1,103 @@
+---
+source: crates/sheen-cli/tests/m6.rs
+expression: "sheet(&d, &fixture(\"m5/people_10.parquet\"),\n&[\"o'neil\", \"50%\", \"-c\", \"source\", \"-u\", \"name,id\"])"
+---
+-- sheen sheet · people_10.parquet
+-- DIR/people_10.parquet
+-- 600 rows · 3 columns · 3 row groups · 9.74 KiB · written by parquet-cpp-arrow version 23.0.1
+
+-- ▶ Start: open the DuckDB shell and make a short name for the file
+duckdb
+CREATE OR REPLACE VIEW t AS SELECT * FROM read_parquet('DIR/people_10.parquet');
+-- or one query from a terminal, without the DuckDB shell:
+duckdb -c "SELECT count(*) FROM read_parquet('DIR/people_10.parquet')"
+
+-- ▶ Columns (3)
+--    1  id      BIGINT
+--    2  name    VARCHAR
+--    3  source  VARCHAR
+
+-- ▶ Basics
+DESCRIBE t;
+SELECT count(*) FROM t;
+SELECT * FROM t LIMIT 20;
+SELECT source, count(*) AS n FROM t GROUP BY ALL ORDER BY n DESC LIMIT 20;  -- top values
+
+-- ▶ Wide tables: seeing many columns
+-- shell display: these commands go on their own line, without ; or a comment
+-- one row per column, best for wide tables; .rows flips back
+.columns
+-- or one 'column = value' per line; .mode duckbox goes back
+.mode line
+-- the previous result again, without hidden columns
+.last
+-- use the whole width of the terminal before hiding columns
+.maxwidth 0
+-- open the next result in your spreadsheet app
+.excel
+-- pick columns by name instead of typing them all
+SELECT * EXCLUDE (source) FROM t LIMIT 5;
+SELECT COLUMNS(lambda c: c NOT IN ('source')) FROM t LIMIT 5;  -- exclude a list
+SELECT COLUMNS('^(name|id)$') FROM t LIMIT 5;  -- names matching a regex
+SELECT COLUMNS(lambda c: c NOT ILIKE '%source%') FROM t LIMIT 5;  -- exclude by a name pattern
+SELECT * ILIKE '%source%' FROM t LIMIT 5;  -- names matching a LIKE pattern
+SELECT COLUMNS(lambda c: c ILIKE '%source%') FROM t LIMIT 5;  -- any condition on the name
+SELECT COLUMNS('(?i)source') AS 'my_\0' FROM t LIMIT 5;  -- rename what matched
+-- find columns by name or type
+SELECT column_name, column_type FROM (DESCRIBE t) WHERE column_name ILIKE '%source%';
+SELECT column_name, column_type FROM (DESCRIBE t) WHERE column_type = 'VARCHAR';
+-- null counts, min and max of every column; a sample keeps it fast on big files
+SUMMARIZE (FROM t USING SAMPLE 1%);
+
+-- ▶ Exact substring in source (case-sensitive)
+SELECT * FROM t WHERE contains(source, 'o''neil');
+SELECT * FROM t WHERE source = 'o''neil';  -- the whole value is exactly that
+SELECT count(*) FROM t WHERE contains(source, 'o''neil');
+SELECT * FROM t WHERE contains(lower(source), lower('o''neil'));  -- same, ignoring case
+
+-- ▶ Exact substring in all columns
+SELECT * FROM t WHERE contains(concat_ws(chr(31), *COLUMNS(*)), 'o''neil');
+SELECT count(*) FROM t WHERE contains(concat_ws(chr(31), *COLUMNS(*)), 'o''neil');
+-- spelled out (drop the lines you don't need):
+SELECT * FROM t WHERE
+     contains(id::VARCHAR, 'o''neil')
+  OR contains("name", 'o''neil')
+  OR contains(source, 'o''neil');
+
+-- ▶ LIKE (case-sensitive) and ILIKE (any case) with %wildcards%
+SELECT * FROM t WHERE source LIKE '%o''neil%';  -- contains
+SELECT * FROM t WHERE source ILIKE '%o''neil%';  -- contains, any case
+SELECT * FROM t WHERE source ILIKE 'o''neil%';  -- starts with
+SELECT * FROM t WHERE source ILIKE '%o''neil';  -- ends with
+SELECT * FROM t WHERE source ILIKE '%o''neil%50\%%' ESCAPE '\';  -- o'neil ... then later 50%
+SELECT * FROM t WHERE source NOT ILIKE '%o''neil%';  -- does not contain
+SELECT * FROM t WHERE source LIKE '%50\%%' ESCAPE '\';  -- a literal % or _: escape it
+-- several columns (name, id):
+SELECT * FROM t WHERE "name" ILIKE '%o''neil%'
+   OR id::VARCHAR ILIKE '%o''neil%';
+-- all columns:
+SELECT * FROM t WHERE concat_ws(chr(31), *COLUMNS(*)) ILIKE '%o''neil%';
+
+-- ▶ Regex (RE2) with OR / AND in source
+SELECT * FROM t WHERE regexp_matches(source, 'o''neil|50%');  -- o'neil OR 50%
+SELECT * FROM t WHERE regexp_matches(source, 'o''neil|50%', 'i');  -- same, any case
+SELECT * FROM t WHERE regexp_matches(source, 'o''neil', 'i')
+  AND regexp_matches(source, '50%', 'i');  -- o'neil AND 50%, any order
+SELECT * FROM t WHERE regexp_matches(source, 'o''neil.*50%', 'i');  -- o'neil then 50%
+SELECT * FROM t WHERE regexp_matches(source, '\bo''neil\b', 'i');  -- whole word only
+SELECT * FROM t WHERE regexp_matches(source, '^o''neil');  -- starts with
+SELECT regexp_extract(source, 'o''neil\w*', 0) AS hit, * FROM t WHERE regexp_matches(source, 'o''neil');  -- show what matched
+
+-- ▶ Regex across several columns (name, id)
+SELECT * FROM t WHERE regexp_matches("name", 'o''neil|50%', 'i')
+   OR regexp_matches(id::VARCHAR, 'o''neil|50%', 'i');  -- any of them has o'neil OR 50%
+SELECT * FROM t WHERE regexp_matches("name", 'o''neil', 'i')
+  AND regexp_matches(id::VARCHAR, '50%', 'i');  -- name has o'neil AND id has 50%
+SELECT * FROM t WHERE regexp_matches(concat_ws(chr(31), "name", id::VARCHAR), 'o''neil', 'i')
+  AND regexp_matches(concat_ws(chr(31), "name", id::VARCHAR), '50%', 'i');  -- o'neil AND 50% anywhere in these
+-- all columns:
+SELECT * FROM t WHERE regexp_matches(concat_ws(chr(31), *COLUMNS(*)), 'o''neil|50%', 'i');
+
+-- ▶ Save what you found
+COPY (SELECT * FROM t WHERE contains(source, 'o''neil')) TO 'found.csv' (HEADER);
+COPY (SELECT * FROM t WHERE contains(source, 'o''neil')) TO 'found.parquet' (FORMAT parquet);
