@@ -102,10 +102,11 @@ impl Drop for Bar {
 }
 
 const SPINNER: &str = "{spinner:.cyan} {msg}  {elapsed}";
-const BYTES: &str = "[{bar:24.cyan/blue}] {percent:>3}%  {binary_bytes} / {binary_total_bytes}  \
-                     {msg}  {binary_bytes_per_sec}  {elapsed}, {eta} left";
+// The bar takes what the text leaves of the line, so the line fits 80 columns.
+const BYTES: &str = "[{wide_bar:.cyan/blue}] {percent}% of {binary_total_bytes}  {msg}  \
+                     {binary_bytes_per_sec}  {elapsed}, {eta} left";
 const COUNT: &str =
-    "[{bar:24.cyan/blue}] {percent:>3}%  {human_pos} / {human_len}  {msg}  {elapsed}, {eta} left";
+    "[{wide_bar:.cyan/blue}] {percent}% of {human_len} {msg}  {elapsed}, {eta} left";
 
 fn style(template: &str) -> ProgressStyle {
     ProgressStyle::with_template(template)
@@ -171,19 +172,23 @@ mod tests {
 
     #[test]
     fn bars() {
-        let term = indicatif::InMemoryTerm::new(4, 120);
-        let b = new_bar(ProgressDrawTarget::term_like(Box::new(term.clone())));
-        set(&b, Done::Bytes(512 << 10, 1 << 20), "7 rows".into());
+        let term = indicatif::InMemoryTerm::new(4, 80);
+        let bar = || new_bar(ProgressDrawTarget::term_like(Box::new(term.clone())));
+        let b = bar();
+        let msg = "412,883,120 rows  1,234 rejected";
+        set(&b, Done::Bytes(512 << 20, 1 << 30), msg.into());
         b.force_draw();
         let s = term.contents();
         assert!(
-            s.starts_with("[############>-----------]  50%  512.00 KiB / 1.00 MiB  7 rows  "),
+            s.starts_with('[') && s.contains("] 50% of 1.00 GiB  412,883,120 rows"),
             "{s}"
         );
+        // One line, all of it, on a small terminal.
+        assert!(s.ends_with(" left") && !s.contains('\n'), "{s}");
         b.finish_and_clear();
         assert_eq!(term.contents(), "");
 
-        let b = new_bar(ProgressDrawTarget::term_like(Box::new(term.clone())));
+        let b = bar();
         set(&b, Done::Bytes(5, 0), "3 rows".into());
         b.force_draw();
         assert!(

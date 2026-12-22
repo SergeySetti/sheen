@@ -356,7 +356,7 @@ Each milestone ends with green CI on all three OSes.
 
 * [x] sheen head - First N rows not only for Parquet, but also for text files (CSV, TSV, JSONL, JSON, pgcopy, SQLite).
 * [x] Heuristics for workarounds if input containing comments in first N lines. Not a separate command, but a subroutine on header detection and automatic fix/inform. Usually it is a CSV file with a banner
-* [ ] After M8 create our own gifs similar to https://github.com/console-rs/indicatif and add them to the README. The gifs should show our original progress bar and the stats output. Don't use any real breach data in the gifs. Use generated data instead.
+* [x] After M8 create our own gifs similar to https://github.com/console-rs/indicatif and add them to the README. The gifs should show our original progress bar and the stats output. Don't use any real breach data in the gifs. Use generated data instead. (`docs/gifs/record.py` records them; run it again when the output changes.)
 
 ### 5.2 M3 notes
 
