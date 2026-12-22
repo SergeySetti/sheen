@@ -203,6 +203,19 @@ pub fn detect(head: &str, complete: bool, opts: &DialectOptions) -> Dialect {
         ));
     }
 
+    let start = if single || forced_start.is_some() || opts.no_header {
+        start
+    } else {
+        let back = header_above(&lines, &skip, delimiter, columns, start);
+        if let Some(b) = back {
+            reasons.push(format!(
+                "line {} above it has as many fields and looks like the header",
+                b + 1
+            ));
+        }
+        back.unwrap_or(start)
+    };
+
     let preamble = classify_preamble(&lines[..start.min(lines.len())], opts);
     // Records from the start on: (first line, fields).
     let recs: Vec<(usize, usize)> = if single {
@@ -272,6 +285,38 @@ pub fn detect(head: &str, complete: bool, opts: &DialectOptions) -> Dialect {
         null_tokens: null_tokens(&data_rows),
         reasons,
     }
+}
+
+/// Junk right below the header cuts it off from the rows, and it would be skipped as part of
+/// the preamble, with any rows next to it. So if the rows at `start` have no header, look for
+/// it above. Two columns are not enough: a banner may well hold one delimiter.
+fn header_above(
+    lines: &[&str],
+    skip: &[bool],
+    delim: u8,
+    columns: usize,
+    start: usize,
+) -> Option<usize> {
+    if columns < 3 {
+        return None;
+    }
+    let rows: Vec<Vec<String>> = record_counts(lines, skip, delim)
+        .into_iter()
+        .filter(|r| r.0 >= start && r.1 == columns)
+        .take(51)
+        .map(|r| split_fields(lines[r.0], delim))
+        .filter(|r| r.len() == columns)
+        .collect();
+    let (first, rest) = rows.split_first()?;
+    if header_score(first, rest).0 >= 2 {
+        return None;
+    }
+    (0..start).find(|&i| {
+        !skip[i]
+            && line_kind(lines[i], None) == LineKind::Other
+            && field_count(lines[i], delim) == columns
+            && header_score(&split_fields(lines[i], delim), &rows).0 >= 2
+    })
 }
 
 /// Neighbouring lines with `a` and `b` fields where `a + b - 1 == columns`.
@@ -432,6 +477,11 @@ fn record_counts(lines: &[&str], skip: &[bool], delim: u8) -> Vec<(usize, usize)
             let (m, o) = scan(lines[i], delim, true);
             n += m - 1;
             open = o;
+        }
+        if open {
+            // It never closes: a stray quote, which takes no lines.
+            i = start;
+            n = scan(lines[i], delim, false).0;
         }
         out.push((start, n));
         i += 1;
@@ -968,5 +1018,17 @@ mod tests {
         );
         assert_eq!(parse_delimiter("\\t"), Some(b'\t'));
         assert_eq!(parse_delimiter("ab"), None);
+    }
+
+    #[test]
+    fn junk_right_below_the_header() {
+        let rows = "Ivan|+0001|x\nOlha|+0002|\"y z\n".repeat(60);
+        let text = format!(
+            "#####\nsee a.example | b.example\n\nname|phone|note\nAnna|+0003|w\nERROR 1\n\
+             two|fields\nhttps://example.com\n-----\nmore junk\n{rows}"
+        );
+        let d = detect(&text, true, &DialectOptions::default());
+        assert_eq!((d.start_line, d.columns, d.header), (4, 3, true));
+        assert_eq!(d.names, ["name", "phone", "note"]);
     }
 }

@@ -77,10 +77,12 @@ pub fn run(
         Layout::Delimited {
             delimiter: Some(d),
             quote: Some(q),
+            names,
             ..
         } => Cut::Quoted {
             delimiter: *d,
             quote: *q,
+            columns: names.len(),
         },
         Layout::Json { .. } => Cut::Json,
         _ => Cut::Lines,
@@ -368,11 +370,15 @@ impl<'l> Sample<'l> {
         };
         match self.layout {
             Layout::Delimited {
-                delimiter, quote, ..
+                delimiter,
+                quote,
+                names,
+                ..
             } => {
                 let d = Delimited {
                     delimiter: *delimiter,
                     quote: *quote,
+                    columns: names.len(),
                     header: self.header.clone(),
                     comment: self.comment.clone(),
                     nulls: self.nulls.clone(),
@@ -433,11 +439,12 @@ fn make_parser(layout: &Layout, cols: &[(String, ColType)], opts: &ConvertOption
             quote,
             header,
             comment,
-            ..
+            names,
         } => Parser::Delimited(
             Delimited {
                 delimiter: *delimiter,
                 quote: *quote,
+                columns: names.len(),
                 header: header.clone(),
                 comment: comment.clone(),
                 nulls: opts.nulls.clone(),
