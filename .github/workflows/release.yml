@@ -1,12 +1,12 @@
 name: Release
 
 # A tag like v0.1.0 builds sheen for every target, tries each binary, and makes the GitHub
-# release. A pull request that changes this file, or a manual run, only builds and tries.
+# release. A pull request that changes the version or this file, or a manual run, only builds and tries.
 on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [".github/workflows/release.yml", ".github/sheen.rb.in"]
+    paths: ["Cargo.toml", ".github/workflows/release.yml", ".github/sheen.rb.in"]
   workflow_dispatch:
 
 permissions:
