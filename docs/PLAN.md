@@ -605,10 +605,10 @@ these errors, all fixed:
 0.1.0 was released on 2026-12-22: 5 binaries on the Releases page, 5 crates on crates.io, and
 `Formula/sheen.rb` in this repository as a Homebrew tap (`formula.yml` installs it in CI).
 
-Known: the static Linux binaries are slow at parsing. On the 200 MB trial file the parse phase took
-10 to 11 s of worker time on Linux and 1 to 2 s on macOS and Windows, so `convert` took 3.2 to 3.4 s
-in all against 1.1 to 2.6 s. The likely cause is musl's memory allocator under many threads; not
-yet confirmed.
+0.1.1, the same day: the static Linux binaries of 0.1.0 parsed about 50 times slower than they
+should with 24 threads, because musl's allocator takes one lock for all of them. They now use
+mimalloc. On 400 MB of dirty data `convert` went from 7.4 to 8.0 s down to 2.9 to 3.0 s, and peak
+memory from about 1,300 to 850 MiB.
 
 ### 5.10 Excel workbooks
 

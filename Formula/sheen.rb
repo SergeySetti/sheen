@@ -2,28 +2,28 @@
 class Sheen < Formula
   desc "Turn messy data dumps into clean Parquet, then inspect and search them"
   homepage "https://github.com/SergeySetti/sheen"
-  version "0.1.0"
+  version "0.1.1"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do
-      url "https://github.com/SergeySetti/sheen/releases/download/v0.1.0/sheen-v0.1.0-aarch64-apple-darwin.tar.gz"
-      sha256 "5a6bf4d16ee3c835f367978b01cbcf59f58b99e701e9f26077fd47eae574198d"
+      url "https://github.com/SergeySetti/sheen/releases/download/v0.1.1/sheen-v0.1.1-aarch64-apple-darwin.tar.gz"
+      sha256 "502273db2d99b196b37d02487853f52556cfacb053daecfb6859b35ca58ddbe5"
     end
     on_intel do
-      url "https://github.com/SergeySetti/sheen/releases/download/v0.1.0/sheen-v0.1.0-x86_64-apple-darwin.tar.gz"
-      sha256 "b12744e8c48544daf0882fa5840e5802576fefd7144dc3e4e645d6778b3478fd"
+      url "https://github.com/SergeySetti/sheen/releases/download/v0.1.1/sheen-v0.1.1-x86_64-apple-darwin.tar.gz"
+      sha256 "bf4a8385c7d7ea14ff73a0f66325980158d7f68e3127a35bfc3496cb28b46242"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/SergeySetti/sheen/releases/download/v0.1.0/sheen-v0.1.0-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "68a8db0e2d69a4bf1a788c9e15d3eb89b480c8470f14b118ca0a0877d7db8733"
+      url "https://github.com/SergeySetti/sheen/releases/download/v0.1.1/sheen-v0.1.1-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "9923436e2acbd23e6130385a534cee8194d2cabb710eadaf9c1f54c33f3acb86"
     end
     on_intel do
-      url "https://github.com/SergeySetti/sheen/releases/download/v0.1.0/sheen-v0.1.0-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "2c0e8e3d3d911241a9730e96919bd0a057cf1953cb613b6c66c9c19fbbf8c4db"
+      url "https://github.com/SergeySetti/sheen/releases/download/v0.1.1/sheen-v0.1.1-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "5185136a46e42cf88cb4bde2558be40950fd9a8a548f98b1813a4958dce1aa9d"
     end
   end
 
