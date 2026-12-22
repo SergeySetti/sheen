@@ -243,6 +243,31 @@ pub struct TextScan {
 }
 
 impl TextScan {
+    fn new(size: u64, compression: Compression, forced: bool) -> Self {
+        Self {
+            size,
+            compression,
+            scanned: 0,
+            full: false,
+            bom: None,
+            encoding: TextEncoding::Utf8,
+            sure: true,
+            forced,
+            invalid: 0,
+            first_invalid: None,
+            invalid_context: None,
+            non_ascii: 0,
+            multibyte: 0,
+            nul: 0,
+            lf: 0,
+            crlf: 0,
+            cr: 0,
+            head: String::new(),
+            head_is_all: false,
+            ends_with_eol: false,
+        }
+    }
+
     /// Only ASCII bytes and no BOM.
     pub fn is_ascii(&self) -> bool {
         self.encoding == TextEncoding::Utf8 && self.non_ascii == 0 && self.bom.is_none()
@@ -319,30 +344,13 @@ impl TextScan {
 pub fn scan(path: &Path, opts: &ScanOptions) -> Result<TextScan> {
     let mut opened = compress::open(path)?;
     let sample = opts.sample.max(1);
-    let mut st = TextScan {
-        size: opened.size,
-        compression: opened.compression,
-        scanned: 0,
-        full: false,
-        bom: None,
-        encoding: TextEncoding::Utf8,
-        sure: true,
-        forced: opts.forced.is_some(),
-        invalid: 0,
-        first_invalid: None,
-        invalid_context: None,
-        non_ascii: 0,
-        multibyte: 0,
-        nul: 0,
-        lf: 0,
-        crlf: 0,
-        cr: 0,
-        head: String::new(),
-        head_is_all: false,
-        ends_with_eol: false,
-    };
+    let mut st = TextScan::new(opened.size, opened.compression, opts.forced.is_some());
     let mut sc = Scanner::new(opts.forced);
-    let spots = !opts.full && !st.compression.is_compressed() && st.size > sample;
+    let spots = !opts.full
+        && !st.compression.is_compressed()
+        && st.size > sample
+        // Archive members are read from the start only.
+        && crate::container::split(path).is_none();
     if spots {
         drop(opened);
         let mut f = File::open(path).map_err(|e| Error::io(path, e))?;
@@ -386,6 +394,16 @@ pub fn scan(path: &Path, opts: &ScanOptions) -> Result<TextScan> {
     }
     sc.finish(&mut st);
     Ok(st)
+}
+
+/// Scans text that is already in memory: the start of a stream, or (`complete`) all of it.
+pub fn scan_bytes(b: &[u8], complete: bool, forced: Option<TextEncoding>) -> TextScan {
+    let mut st = TextScan::new(b.len() as u64, Compression::None, forced.is_some());
+    let mut sc = Scanner::new(forced);
+    sc.block(&mut st, 0, b, false);
+    st.full = complete;
+    sc.finish(&mut st);
+    st
 }
 
 struct Scanner {

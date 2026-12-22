@@ -1,33 +1,44 @@
 //! Shared pieces for commands that read text files.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::bail;
-use sheen_core::compress::{self, Compression, read_full};
+use sheen_core::compress::{self, Compression};
+use sheen_core::container;
 use sheen_core::dialect::{self, DialectOptions};
 use sheen_core::encoding::TextEncoding;
 use sheen_core::sniff::FileKind;
 
 use crate::cli::{Preamble, TextOpts};
 
+/// Said of an archive that is not opened: inside another one, or an Office document.
+pub(crate) const ARCHIVE: &str =
+    "an archive inside an archive, or a document in zip form; unpack or export it first";
+
 /// The kind of file at `path`, from its first (decompressed) bytes, and its compression.
 pub(crate) fn probe(path: &Path) -> anyhow::Result<(FileKind, Compression)> {
-    let mut o = compress::open(path)?;
-    let mut magic = [0u8; 16];
-    let n = read_full(&mut o.reader as &mut dyn Read, &mut magic)
-        .map_err(|e| sheen_core::Error::io(path, e))?;
-    Ok((FileKind::detect(&magic[..n]), o.compression))
+    let (compression, head) = compress::peek(path, 512)?;
+    if container::is_archive(&head) {
+        bail!("{}: {ARCHIVE}", crate::ui::show(path));
+    }
+    Ok((FileKind::detect(&head), compression))
 }
 
 /// Parquet and SQLite need random access: a compressed one must be unpacked first.
 pub(crate) fn require_plain(path: &Path, kind: FileKind, c: Compression) -> anyhow::Result<()> {
-    if c.is_compressed() {
+    let in_archive = container::split(path).is_some();
+    if c.is_compressed() || in_archive {
         let what = match kind {
             FileKind::Parquet => "Parquet file",
             FileKind::Sqlite => "SQLite database",
             FileKind::Text => return Ok(()),
         };
+        if in_archive {
+            bail!(
+                "{}: {what} inside an archive; unpack it first (it needs random access)",
+                crate::ui::show(path)
+            );
+        }
         bail!(
             "{}: {} compressed with {}; unpack it first (it needs random access)",
             crate::ui::show(path),
@@ -78,8 +89,16 @@ pub(crate) fn dialect_options(t: &TextOpts, tsv: bool) -> anyhow::Result<Dialect
     })
 }
 
-/// `dump.csv.gz` → `dump.parquet`, next to the input.
+/// `dump.csv.gz` → `dump.parquet`, next to the input. A member of `a.zip` goes to
+/// `a_parquet/`, with its folders.
 pub(crate) fn parquet_target(path: &Path) -> PathBuf {
+    if let Some((archive, _)) = container::split(path) {
+        let name = archive.file_name().unwrap_or_default().to_string_lossy();
+        let name = compress::strip_suffix(&name);
+        let stem = Path::new(name).file_stem().unwrap_or_default();
+        let dir = format!("{}_parquet", stem.to_string_lossy());
+        return archive.with_file_name(dir).join(relative_target(path));
+    }
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -88,8 +107,43 @@ pub(crate) fn parquet_target(path: &Path) -> PathBuf {
     path.with_file_name(base)
 }
 
-/// `dump.csv.gz` → `dump.utf8.csv`, next to the input.
+/// The same as a path to put under a folder: the name, or a member's path in its archive.
+pub(crate) fn relative_target(path: &Path) -> PathBuf {
+    match container::split(path) {
+        Some((_, member)) => {
+            let rel = container::safe_relative(&member);
+            let name = rel.file_name().unwrap_or_default().to_string_lossy();
+            let name = Path::new(compress::strip_suffix(&name)).with_extension("parquet");
+            rel.with_file_name(name)
+        }
+        None => PathBuf::from(parquet_target(path).file_name().unwrap_or_default()),
+    }
+}
+
+/// `NAME` → `NAME.part`, written first and renamed when complete.
+pub(crate) fn part_path(output: &Path) -> PathBuf {
+    let mut s = output.as_os_str().to_owned();
+    s.push(".part");
+    PathBuf::from(s)
+}
+
+/// Are both paths one existing file? For an archive member, its archive counts.
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    match (
+        dunce::canonicalize(container::physical(a)),
+        dunce::canonicalize(b),
+    ) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// `dump.csv.gz` → `dump.utf8.csv`, next to the input (or its archive).
 pub(crate) fn utf8_target(path: &Path) -> PathBuf {
+    if let Some((archive, member)) = container::split(path) {
+        let rel = container::safe_relative(&member);
+        return utf8_target(&archive.with_file_name(rel.file_name().unwrap_or_default()));
+    }
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

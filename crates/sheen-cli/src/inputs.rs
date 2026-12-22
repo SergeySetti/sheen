@@ -5,11 +5,12 @@ use std::io::{BufReader, IsTerminal};
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
-use sheen_core::{expand, path};
+use sheen_core::expand::{self, Archives};
+use sheen_core::{container, path};
 
 use crate::cli::GlobalOpts;
 use crate::history;
-use crate::ui::Ui;
+use crate::ui::{Ui, show};
 
 /// The files to work on, and how many arguments failed (already reported on stderr).
 #[derive(Debug)]
@@ -26,6 +27,7 @@ pub(crate) fn collect(
     global: &GlobalOpts,
     args: &[String],
     filter: Option<&str>,
+    archives: Archives,
     ui: Ui,
 ) -> anyhow::Result<Inputs> {
     let mut all = Vec::with_capacity(args.len());
@@ -42,7 +44,7 @@ pub(crate) fn collect(
     let named = all
         .iter()
         .filter_map(|a| path::normalize(a).ok())
-        .filter(|p| p.is_file())
+        .filter(|p| container::physical(p).is_file())
         .collect();
     if let Some(list) = &global.list {
         let f = File::open(list).with_context(|| format!("{}", list.display()))?;
@@ -56,7 +58,7 @@ pub(crate) fn collect(
     if all.is_empty() && failed == 0 {
         bail!("no input: give paths, folders or globs, or -l FILE, or pipe paths on stdin");
     }
-    let ex = expand::expand(&all, filter)?;
+    let ex = expand::expand_with(&all, filter, archives)?;
     for e in &ex.errors {
         ui.error(e);
     }
@@ -65,4 +67,28 @@ pub(crate) fn collect(
         failed: failed + ex.errors.len(),
         named,
     })
+}
+
+/// The one file an argument names: a path, `@N`, or an archive member.
+pub(crate) fn one(arg: &str) -> anyhow::Result<PathBuf> {
+    let p = path::normalize(&history::resolve(arg)?)?;
+    if p.is_file() {
+        if container::detect(&p)?.is_some() {
+            bail!(
+                "{}: an archive; name one file in it, e.g. {}!/data.csv (`sheen ls` lists them)",
+                show(&p),
+                show(&p)
+            );
+        }
+        return Ok(p);
+    }
+    if container::split(&p).is_none() {
+        bail!("{}: no such file", show(&p));
+    }
+    let mut ex = expand::expand(&[p.to_string_lossy().into_owned()], None)?;
+    match (ex.errors.pop(), &ex.files[..]) {
+        (Some(e), _) => Err(e.into()),
+        (None, [one]) => Ok(one.clone()),
+        (None, many) => bail!("{}: {} files; name one", show(&p), many.len()),
+    }
 }

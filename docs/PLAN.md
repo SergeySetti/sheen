@@ -64,7 +64,7 @@ and so on.
 | `mysqldump_person_to_sqlite.py` | `convert -f mysql` (later milestone) | Generalize: any table, column names from `CREATE TABLE` when present, multi-row `INSERT`. Writes Parquet directly, no SQLite step. |
 | `explore.py` | `head`, `schema`, `search` | Path expansion (dirs, globs on Windows). |
 | `linkedin.py` | `search` | Search inside nested `list<struct>` columns, e.g. `-c emails.email`. |
-| `search.py` + tutorial | archive inputs + `grep` | zip / tar / tgz members listed, searched and converted without unpacking. Per-phase time breakdown becomes `--stats`. |
+| `search.py` + tutorial | archive inputs + `ls` and `grep` | zip / tar / tgz members listed, searched and converted without unpacking. Per-phase time breakdown becomes `--stats`. |
 | `torrent_files_to_csv.py` | `torrent` | v1, v2, hybrid, skip padding files, CSV / JSONL, optional Mongo sink. |
 | `top_breaches_dataset_downloader.py` | not now | Network fetchers are a different kind of tool. Possible later as `sheen fetch hibp` behind a feature. |
 | `mac_asset_audit.py`, `string_without_string*.py` | out of scope | Not about data dumps. Keep them in the osint repo. |
@@ -349,13 +349,14 @@ Each milestone ends with green CI on all three OSes.
 | M5 | Search | Parallel row-group search, nested columns, outputs, `--exact`/`--prefix` pruning | Faster than the DuckDB `linkedin.py` approach on the same data (benchmark recorded in `docs/`) |
 | M6 | Sheet + history | Port of the sheet generator, `history`, `@N`, `--copy`, `--run` | Snapshot tests (`insta`) of sheets for fixture files |
 | M7 | Containers + torrent | zip/tar members, `grep` on text/archives, `torrent` | Parity with `search.py` and `torrent_files_to_csv.py` |
-| M8 | Extras | `mysql` source, Mongo sink, config file, `indicatif` progress bars (instead of the hand-written status line in `ui.rs`) | — |
+| M8 | Extras | `mysql` source, Mongo sink, config file | — |
 | M9 | Release | `cargo-dist`, crates.io publish, Homebrew tap, README install section | Binaries for 5 targets on the Releases page |
 
 ### 5.1 Between milestones additions
 
 * [x] sheen head - First N rows not only for Parquet, but also for text files (CSV, TSV, JSONL, JSON, pgcopy, SQLite).
 * [x] Heuristics for workarounds if input containing comments in first N lines. Not a separate command, but a subroutine on header detection and automatic fix/inform. Usually it is a CSV file with a banner
+* [ ] After M8 create our own gifs similar to https://github.com/console-rs/indicatif and add them to the README. The gifs should show our original progress bar and the stats output. Don't use any real breach data in the gifs. Use generated data instead.
 
 ### 5.2 M3 notes
 
@@ -526,3 +527,34 @@ Choices made on the way:
   `SHEEN_HISTORY`. Only files named one by one are remembered, not those found in a folder, by
   a glob or in a list. An entry keeps the column and terms of its last sheet, and
   `sheen sheet @N` starts from them. `@N` works for arguments, not in `-l` lists or on stdin.
+
+### 5.6 M7 notes
+
+Done when, as measured on 2026-12-22: `crates/sheen-cli/tests/m7.rs` compares `ls`, `grep`,
+`convert` and `torrent` with what `search.py` and `torrent_files_to_csv.py` say about the same
+archives and torrents. On 8 members of 750,000 lines (339 MB of text), one search takes 0.17 s
+from a zip and 1.0 s from a `.tar.gz`; the draft takes 3.4 s and 14.4 s and finds the same lines.
+
+Choices made on the way:
+
+- A member is an ordinary path, `a.zip!/b.txt`, which `compress::open` understands, so every
+  text command works on members and no command has code of its own for archives. A real file
+  with such a name wins.
+- Zip: the `zip` crate reads the list of members only. Unpacking is ours, over one shared file
+  handle, so members are read in parallel. Size and checksum are checked at the end of each.
+  Deflate, deflate64, bzip2, zstd, xz and stored are read; LZMA (method 14) and encryption are not.
+- Compressed tar can only be read from the start. `grep` streams it once. Other commands open a
+  member several times (to detect, then to read), so the current member is kept in an anonymous
+  temporary file; members in archive order still take one pass after the one that lists them.
+- In folders and globs an archive is known by its extension and then its content, a named file
+  by its content alone. Office files and other documents in zip form are not opened, nor are
+  archives inside archives.
+- Member names are not trusted: output paths drop `..`, drives and characters that Windows
+  forbids, so nothing is written outside the output folder.
+- `--glob` takes a member by its path, its name, or because it takes the archive itself.
+- `grep` prints lines as they are to files and pipes. On a terminal it replaces control
+  characters, which could be commands to it, and cuts very long lines around the match. A line
+  of over 64 MB is searched in pieces, so memory stays bounded.
+- `ls` was not planned: `search.py list` needed a place.
+- `torrent` computes the magnet link (the draft asked for it as an option) and adds
+  `info_hash_v2`, which hybrid torrents have besides the v1 hash.

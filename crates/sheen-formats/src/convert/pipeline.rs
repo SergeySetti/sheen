@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use arrow::array::RecordBatch;
 use arrow::datatypes::SchemaRef;
 use crossbeam_channel::{Receiver, RecvTimeoutError, bounded, unbounded};
-use sheen_core::{Error, Result};
+use sheen_core::{Error, Result, compress};
 
 use super::block::{self, Block, Cut, ReadStats};
 use super::columns::{self, Cell, ColType, Rows, Seen};
@@ -70,10 +70,7 @@ pub fn run(
         None => (0, inputs.to_vec(), None),
     };
     let inputs = &inputs[..];
-    let bytes_total: u64 = inputs
-        .iter()
-        .map(|i| std::fs::metadata(&i.path).map_or(0, |m| m.len()))
-        .sum();
+    let bytes_total: u64 = inputs.iter().map(|i| compress::stat(&i.path).0).sum();
     let counter = Arc::new(AtomicU64::new(0));
 
     let cut = match layout {
@@ -285,16 +282,13 @@ fn fingerprint(inputs: &[TextInput], layout: &Layout, opts: &ConvertOptions) -> 
     let files: Vec<String> = inputs
         .iter()
         .map(|i| {
-            let m = std::fs::metadata(&i.path).ok();
-            let modified = m
-                .as_ref()
-                .and_then(|m| m.modified().ok())
+            let (size, modified) = compress::stat(&i.path);
+            let modified = modified
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_secs());
             format!(
-                "{}|{}|{modified}|{}|{:?}",
+                "{}|{size}|{modified}|{}|{:?}",
                 i.path.display(),
-                m.map_or(0, |m| m.len()),
                 i.skip_lines,
                 i.encoding
             )

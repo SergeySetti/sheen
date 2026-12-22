@@ -4,16 +4,20 @@ mod analyze;
 mod cli;
 mod clipboard;
 mod convert;
+mod csv;
 mod fix_utf8;
+mod grep;
 mod head;
 mod history;
 mod inputs;
+mod ls;
 mod render;
 mod schema;
 mod search;
 mod sheet;
 mod sheet_sql;
 mod text;
+mod torrent;
 mod ui;
 
 use std::process::ExitCode;
@@ -45,6 +49,8 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
         Command::Search(a) => search::run(a, g),
         Command::Sheet(a) => sheet::run(a, g),
         Command::History(a) => history::run(a, g),
-        Command::Torrent(_) => Err(sheen_core::Error::NotImplemented(cli.command.name()).into()),
+        Command::Torrent(a) => torrent::run(a, g),
+        Command::Grep(a) => grep::run(a, g),
+        Command::Ls(a) => ls::run(a, g),
     }
 }

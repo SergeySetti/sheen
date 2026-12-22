@@ -7,6 +7,7 @@ use anyhow::{Context, bail};
 use serde_json::json;
 use sheen_core::dialect::{self, Dialect};
 use sheen_core::encoding::{self, ScanOptions, TextScan};
+use sheen_core::expand::Archives;
 use sheen_core::fmt::{bytes, thousands};
 use sheen_core::sniff::{self, FileKind, TextFormat};
 use sheen_formats::convert::{
@@ -16,7 +17,7 @@ use sheen_formats::convert::{
 use crate::cli::{Compression, ConvertArgs, Format, GlobalOpts};
 use crate::inputs;
 use crate::text;
-use crate::ui::{Ui, show};
+use crate::ui::{self, Ui, show};
 
 /// One input, read and understood.
 struct Prepared {
@@ -35,7 +36,13 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
              it was started with (a single Parquet file can't be continued)"
         );
     }
-    let inputs = inputs::collect(global, &args.inputs, args.glob.as_deref(), ui)?;
+    let inputs = inputs::collect(
+        global,
+        &args.inputs,
+        args.glob.as_deref(),
+        Archives::Members,
+        ui,
+    )?;
     let mut failed = inputs.failed;
     if inputs.files.is_empty() {
         bail!("no input files");
@@ -52,7 +59,7 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
             },
             Ok(_) => texts.push(f),
             Err(e) => {
-                ui.error(format!("{}: {e:#}", show(&f)));
+                ui.error(ui::about(&f, &e));
                 failed += 1;
             }
         }
@@ -394,7 +401,7 @@ fn convert_sqlite(
     global: &GlobalOpts,
     ui: Ui,
 ) -> anyhow::Result<Summary> {
-    if same_file(db, out) {
+    if text::same_file(db, out) {
         bail!("{}: the output would overwrite the input", show(out));
     }
     check_target(out, args, parts, ui)?;
@@ -422,10 +429,9 @@ fn jobs(files: &[PathBuf], output: Option<&Path>) -> anyhow::Result<Vec<(Vec<Pat
         files
             .iter()
             .map(|f| {
-                let t = text::parquet_target(f);
                 let t = match dir {
-                    Some(d) => d.join(t.file_name().unwrap_or_default()),
-                    None => t,
+                    Some(d) => d.join(text::relative_target(f)),
+                    None => text::parquet_target(f),
                 };
                 (vec![f.clone()], t)
             })
@@ -455,10 +461,10 @@ fn convert_one(
 ) -> anyhow::Result<Summary> {
     let mut prepared = Vec::new();
     for f in files {
-        if same_file(f, out) {
+        if text::same_file(f, out) {
             bail!("{}: the output would overwrite the input", show(out));
         }
-        prepared.push(prepare(f, args).with_context(|| show(f))?);
+        prepared.push(prepare(f, args).map_err(|e| anyhow::anyhow!(ui::about(f, &e)))?);
     }
     let first = &prepared[0];
     for p in &prepared[1..] {
@@ -763,13 +769,6 @@ fn same_shape(a: &Layout, b: &Layout) -> bool {
         (Layout::Pgcopy { names: n1 }, Layout::Pgcopy { names: n2 }) => n1 == n2,
         (Layout::Jsonl { .. }, Layout::Jsonl { .. })
         | (Layout::Json { .. }, Layout::Json { .. }) => true,
-        _ => false,
-    }
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (dunce::canonicalize(a), dunce::canonicalize(b)) {
-        (Ok(x), Ok(y)) => x == y,
         _ => false,
     }
 }

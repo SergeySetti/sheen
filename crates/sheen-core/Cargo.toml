@@ -10,6 +10,8 @@ authors.workspace = true
 [dependencies]
 bzip2.workspace = true
 chardetng.workspace = true
+crc32fast.workspace = true
+deflate64.workspace = true
 dunce.workspace = true
 encoding_rs.workspace = true
 flate2.workspace = true
@@ -18,12 +20,12 @@ liblzma.workspace = true
 memchr.workspace = true
 serde.workspace = true
 simdutf8.workspace = true
+tar.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 walkdir.workspace = true
+zip.workspace = true
 zstd.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

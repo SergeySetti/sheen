@@ -1,8 +1,9 @@
-//! Input layer of `sheen`: path normalization, input expansion, decompression, encoding
+//! Input layer of `sheen`: path normalization, input expansion, archives, decompression, encoding
 //! detection and decoding, text format and dialect sniffing. Later milestones add the
 //! `Source` / `Sink` traits, schema reconciliation and the progress sidecar. See `docs/PLAN.md` §3.
 
 pub mod compress;
+pub mod container;
 pub mod decode;
 pub mod dialect;
 pub mod encoding;

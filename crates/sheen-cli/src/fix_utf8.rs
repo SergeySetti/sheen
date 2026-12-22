@@ -3,7 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
@@ -30,16 +30,13 @@ struct Summary {
 
 pub(crate) fn run(args: &FixUtf8Args, global: &GlobalOpts) -> anyhow::Result<ExitCode> {
     let ui = Ui::new(global);
-    let input = path::normalize(&crate::history::resolve(&args.input)?)?;
-    if !input.is_file() {
-        bail!("{}: no such file", show(&input));
-    }
+    let input = crate::inputs::one(&args.input)?;
     text::require_text(&input, "fix-utf8")?;
     let output = match &args.output {
         Some(o) => path::normalize(&o.to_string_lossy())?,
         None => text::utf8_target(&input),
     };
-    if same_file(&input, &output) {
+    if text::same_file(&input, &output) {
         bail!("the output must differ from the input");
     }
     if output.exists() && !args.force {
@@ -55,7 +52,7 @@ pub(crate) fn run(args: &FixUtf8Args, global: &GlobalOpts) -> anyhow::Result<Exi
         }
     };
 
-    let part = part_path(&output);
+    let part = text::part_path(&output);
     let result = transcode(&input, &part, enc, ui);
     let (read, written, repl) = match result {
         Ok(v) => v,
@@ -126,17 +123,4 @@ fn transcode(
         .with_context(|| show(part))?;
     f.sync_all().with_context(|| show(part))?;
     Ok((read, written, dec.replacements()))
-}
-
-fn part_path(output: &Path) -> PathBuf {
-    let mut s = output.as_os_str().to_owned();
-    s.push(".part");
-    PathBuf::from(s)
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => false,
-    }
 }

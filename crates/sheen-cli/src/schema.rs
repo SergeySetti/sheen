@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::json;
+use sheen_core::expand::Archives;
 use sheen_core::fmt::{bytes, thousands};
 use sheen_core::sniff::FileKind;
 use sheen_formats::parquet_info::{self, Column};
@@ -17,7 +18,7 @@ use crate::ui::{Ui, show};
 
 pub(crate) fn run(args: &SchemaArgs, global: &GlobalOpts) -> anyhow::Result<ExitCode> {
     let ui = Ui::new(global);
-    let inputs = inputs::collect(global, &args.inputs, None, ui)?;
+    let inputs = inputs::collect(global, &args.inputs, None, Archives::Keep, ui)?;
     let mut failed = inputs.failed;
     let mut shown = 0;
     for path in &inputs.files {
