@@ -1,0 +1,39 @@
+# Made by .github/workflows/release.yml from .github/sheen.rb.in.
+class Sheen < Formula
+  desc "Turn messy data dumps into clean Parquet, then inspect and search them"
+  homepage "https://github.com/SergeySetti/sheen"
+  version "@VERSION@"
+  license any_of: ["MIT", "Apache-2.0"]
+
+  on_macos do
+    on_arm do
+      url "https://github.com/SergeySetti/sheen/releases/download/v@VERSION@/sheen-v@VERSION@-aarch64-apple-darwin.tar.gz"
+      sha256 "@aarch64-apple-darwin@"
+    end
+    on_intel do
+      url "https://github.com/SergeySetti/sheen/releases/download/v@VERSION@/sheen-v@VERSION@-x86_64-apple-darwin.tar.gz"
+      sha256 "@x86_64-apple-darwin@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/SergeySetti/sheen/releases/download/v@VERSION@/sheen-v@VERSION@-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "@aarch64-unknown-linux-musl@"
+    end
+    on_intel do
+      url "https://github.com/SergeySetti/sheen/releases/download/v@VERSION@/sheen-v@VERSION@-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "@x86_64-unknown-linux-musl@"
+    end
+  end
+
+  def install
+    bin.install "sheen"
+  end
+
+  test do
+    (testpath/"a.csv").write "id,name\n1,Ann\n2,Bob\n"
+    system bin/"sheen", "convert", "a.csv"
+    assert_path_exists testpath/"a.parquet"
+  end
+end

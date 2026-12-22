@@ -1,0 +1,130 @@
+name: Release
+
+# A tag like v0.1.0 builds sheen for every target, tries each binary, and makes the GitHub
+# release. A pull request that changes this file, or a manual run, only builds and tries.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", ".github/sheen.rb.in"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # musl: one static binary for every distribution.
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, rustflags: "-C target-feature=+crt-static" }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: The tag is the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1
+          fi
+          echo "NAME=sheen-v$version-$TARGET" >> "$GITHUB_ENV"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq musl-tools
+      # rust-toolchain.toml may pick another toolchain than the action did.
+      - run: rustup target add "$TARGET"
+      - run: cargo build --release --locked -p sheen-cli --all-features --target "$TARGET"
+      - name: Try it on dirty data
+        env:
+          SHEEN_CONFIG: "off"
+          SHEEN_HISTORY: "off"
+          PYTHONUTF8: "1"
+        run: |
+          py=$(command -v python3 || command -v python)
+          bin="$PWD/target/$TARGET/release/sheen"
+          "$bin" --version
+          mkdir -p try && "$py" tests/gen/gen_dirty.py try/dirty.txt 200M
+          cd try
+          "$bin" convert dirty.txt --stats
+          "$bin" convert dirty.txt -o again.parquet -j > out.json 2> /dev/null
+          "$bin" search dirty.parquet user77 -o found.csv
+          "$py" - <<'PY'
+          import json
+          want = json.load(open("dirty.json", encoding="utf-8"))
+          got = json.loads(open("out.json", encoding="utf-8").readline())["convert"]
+          found = sum(1 for _ in open("found.csv", encoding="utf-8")) - 1
+          rows = want["rows"] + sum(s["want"] is not None for s in want["special"])
+          print("rows", got["rows"], "of", rows, "- found", found, "of", want["user77"])
+          assert got["rows"] == rows and found == want["user77"]
+          PY
+      - name: Linux binary is static
+        if: runner.os == 'Linux'
+        run: file "target/$TARGET/release/sheen" | tee /dev/stderr | grep -qE 'static(ally|-pie) linked'
+      - name: Pack
+        run: |
+          mkdir "$NAME" && cp README.md LICENSE-MIT LICENSE-APACHE "$NAME"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/$TARGET/release/sheen.exe" "$NAME" && 7z a "$NAME.zip" "$NAME"
+          else
+            cp "target/$TARGET/release/sheen" "$NAME" && tar czf "$NAME.tar.gz" "$NAME"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: sheen-v*-*.*
+          if-no-files-found: error
+
+  release:
+    name: checksums, formula, release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and Homebrew formula
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          cd dist
+          test "$(ls | wc -l)" = 5
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          cp ../.github/sheen.rb.in sheen.rb
+          sed -i "s/@VERSION@/$version/g" sheen.rb
+          while read -r sum file; do
+            target=${file#sheen-v"$version"-}
+            sed -i "s/@${target%.tar.gz}@/$sum/" sheen.rb
+          done < SHA256SUMS
+          ! grep -n '"@' sheen.rb
+          ruby -c sheen.rb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formula
+          path: dist/sheen.rb
+      - if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "sheen $GITHUB_REF_NAME" --generate-notes dist/*
