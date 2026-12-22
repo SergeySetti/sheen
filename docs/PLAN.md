@@ -610,6 +610,9 @@ should with 24 threads, because musl's allocator takes one lock for all of them.
 mimalloc. On 400 MB of dirty data `convert` went from 7.4 to 8.0 s down to 2.9 to 3.0 s, and peak
 memory from about 1,300 to 850 MiB.
 
+0.2.0, also the same day: Excel workbooks (§5.10), and `cargo binstall sheen-cli`, which downloads the
+released program (`binstall.yml` tries it in CI).
+
 ### 5.10 Excel workbooks
 
 `.xlsx` and `.xlsm`, recognized by what is in the zip file, not by name (`sheen-formats/src/xlsx.rs`,
