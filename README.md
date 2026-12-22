@@ -104,7 +104,7 @@ sheen fix-utf8 legacy.csv --from cp1251 -o legacy.utf8.csv
 sheen search ./parquet "@gmail.com|@ukr.net" -i -c email -n 1000 -o hits.csv
 
 # An address inside a list<struct> column, case-insensitive whole-value match
-sheen search ./linkedin "syhra@tqtc.ca" -c emails.email --exact -i -o matches.parquet
+sheen search ./linkedin "syqra@tqzc.ca" -c emails.email --exact -i -o matches.parquet
 
 # Look into an archive, search it, and convert what's in it, without unpacking
 sheen ls dump.zip
