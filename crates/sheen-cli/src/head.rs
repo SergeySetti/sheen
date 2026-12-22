@@ -1,4 +1,4 @@
-//! `sheen head`: the first N rows of a Parquet file or of SQLite tables, or the first N lines
+//! `sheen head`: the first N rows of a Parquet file, of SQLite tables or Excel sheets, or the first N lines
 //! of a text file (decoded from any encoding, compressed or not).
 
 use std::io::Write;
@@ -11,6 +11,7 @@ use sheen_core::decode::Lines;
 use sheen_core::encoding::{self, ScanOptions};
 use sheen_core::expand::Archives;
 use sheen_core::sniff::FileKind;
+use sheen_formats::xlsx::{SheetOptions, Workbook};
 use sheen_formats::{parquet_rows, sqlite_info};
 
 use crate::cli::{GlobalOpts, HeadArgs};
@@ -49,6 +50,7 @@ pub(crate) fn run(args: &HeadArgs, global: &GlobalOpts) -> anyhow::Result<ExitCo
                     render::print_batches(&mut out, &batches, ui.jsonl)
                 }
                 FileKind::Sqlite => sqlite(&mut out, path, args, ui),
+                FileKind::Xlsx => xlsx(&mut out, path, args, ui),
                 FileKind::Text => text_lines(&mut out, path, args.rows, ui),
             }
         })();
@@ -85,29 +87,54 @@ fn sqlite(out: &mut dyn Write, path: &Path, args: &HeadArgs, ui: Ui) -> anyhow::
     }
     for (i, t) in tables.iter().enumerate() {
         let rows = sqlite_info::head(path, t, args.rows)?;
-        if ui.jsonl {
-            // One JSON object per row, with the table it came from.
-            let mut cols = vec!["_table".to_string()];
-            cols.extend(rows.columns.iter().cloned());
-            let data: Vec<Vec<Option<String>>> = rows
-                .rows
-                .into_iter()
-                .map(|r| std::iter::once(Some(t.clone())).chain(r).collect())
-                .collect();
-            render::print_batches(out, &[render::text_batch(&cols, &data)?], true)?;
-        } else {
-            if i > 0 {
-                writeln!(out)?;
-            }
-            writeln!(out, "-- {t}")?;
-            render::print_batches(
-                out,
-                &[render::text_batch(&rows.columns, &rows.rows)?],
-                false,
-            )?;
-        }
+        table(out, i, t, &rows.columns, rows.rows, ui)?;
     }
     Ok(())
+}
+
+fn xlsx(out: &mut dyn Write, path: &Path, args: &HeadArgs, ui: Ui) -> anyhow::Result<()> {
+    let mut book = Workbook::open(path)?;
+    let names: Vec<String> = args.table.iter().cloned().collect();
+    // A few more rows than shown, so that the header is found as in `convert`.
+    let limit = args.rows.max(100) as u64;
+    let mut shown = 0;
+    for name in book.select(&names)? {
+        let found = book.survey(&name, &SheetOptions::default(), args.rows, Some(limit))?;
+        let Some(info) = found else {
+            ui.info(format!("{}: sheet {name:?} is empty", show(path)));
+            continue;
+        };
+        let columns: Vec<String> = info.columns.into_iter().map(|c| c.name).collect();
+        table(out, shown, &name, &columns, info.head, ui)?;
+        shown += 1;
+    }
+    Ok(())
+}
+
+/// Prints the rows of table `t`, the `i`th one shown.
+fn table(
+    out: &mut dyn Write,
+    i: usize,
+    t: &str,
+    columns: &[String],
+    rows: Vec<Vec<Option<String>>>,
+    ui: Ui,
+) -> anyhow::Result<()> {
+    if ui.jsonl {
+        // One JSON object per row, with the table it came from.
+        let mut cols = vec!["_table".to_string()];
+        cols.extend(columns.iter().cloned());
+        let data: Vec<Vec<Option<String>>> = rows
+            .into_iter()
+            .map(|r| std::iter::once(Some(t.to_string())).chain(r).collect())
+            .collect();
+        return render::print_batches(out, &[render::text_batch(&cols, &data)?], true);
+    }
+    if i > 0 {
+        writeln!(out)?;
+    }
+    writeln!(out, "-- {t}")?;
+    render::print_batches(out, &[render::text_batch(columns, &rows)?], false)
 }
 
 fn text_lines(out: &mut dyn Write, path: &Path, n: usize, ui: Ui) -> anyhow::Result<()> {

@@ -308,7 +308,7 @@ impl Search<'_> {
                 let hint = match kind {
                     FileKind::Parquet => "a Parquet file; use `sheen search`",
                     FileKind::Sqlite => "an SQLite database; `grep` searches text",
-                    FileKind::Text => text::ARCHIVE,
+                    FileKind::Xlsx | FileKind::Text => text::ARCHIVE,
                 };
                 self.ui.error(format!("{}: {hint}", show(path)));
                 t.failed += 1;

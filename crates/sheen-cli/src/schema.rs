@@ -1,4 +1,5 @@
-//! `sheen schema`: columns and types of Parquet files (footer only) and SQLite databases.
+//! `sheen schema`: columns and types of Parquet files (footer only), SQLite databases and
+//! Excel workbooks.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -10,6 +11,7 @@ use sheen_core::fmt::{bytes, thousands};
 use sheen_core::sniff::FileKind;
 use sheen_formats::parquet_info::{self, Column};
 use sheen_formats::sqlite_info::{self, SqliteTable};
+use sheen_formats::xlsx::{SheetInfo, SheetOptions, Workbook};
 
 use crate::cli::{GlobalOpts, SchemaArgs};
 use crate::inputs;
@@ -61,8 +63,9 @@ fn schema(path: &Path, filter: Option<&str>) -> anyhow::Result<(String, serde_js
     match kind {
         FileKind::Parquet => parquet(path, filter),
         FileKind::Sqlite => sqlite(path, filter),
+        FileKind::Xlsx => xlsx(path, filter),
         FileKind::Text => anyhow::bail!(
-            "{}: a text file; `schema` reads Parquet and SQLite (try `sheen analyze`)",
+            "{}: a text file; `schema` reads Parquet, SQLite and Excel (try `sheen analyze`)",
             show(path)
         ),
     }
@@ -160,6 +163,67 @@ fn sqlite(path: &Path, filter: Option<&str>) -> anyhow::Result<(String, serde_js
         "size_bytes": info.size_bytes,
         "encoding": info.encoding,
         "tables": tables,
+    });
+    Ok((s, value))
+}
+
+/// The tables on the sheets of a workbook, and the names of its empty sheets.
+pub(crate) fn sheets(
+    path: &Path,
+    opts: &SheetOptions,
+) -> anyhow::Result<(Vec<SheetInfo>, Vec<String>)> {
+    let mut book = Workbook::open(path)?;
+    let (mut found, mut empty) = (Vec::new(), Vec::new());
+    for name in book.sheets() {
+        match book.survey(&name, opts, 0, None)? {
+            Some(i) => found.push(i),
+            None => empty.push(name),
+        }
+    }
+    Ok((found, empty))
+}
+
+fn xlsx(path: &Path, filter: Option<&str>) -> anyhow::Result<(String, serde_json::Value)> {
+    let size = std::fs::metadata(path)?.len();
+    let (mut all, empty) = sheets(path, &SheetOptions::default())?;
+    let mut s = format!(
+        "{}: Excel · {} sheet{} · {}\n",
+        show(path),
+        all.len() + empty.len(),
+        if all.len() + empty.len() == 1 {
+            ""
+        } else {
+            "s"
+        },
+        bytes(size)
+    );
+    for t in &mut all {
+        let cols: Vec<(usize, &str, &str, bool)> = t
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| matches(filter, &c.name, &c.type_name))
+            .map(|(i, c)| (i + 1, c.name.as_str(), c.type_name.as_str(), true))
+            .collect();
+        if filter.is_none() || !cols.is_empty() {
+            let hidden = if t.hidden { " (hidden)" } else { "" };
+            writeln!(s, "  {}{hidden}: {} rows", t.name, thousands(t.rows)).ok();
+            s += &column_lines(&cols, "  ");
+        }
+        t.columns.retain(|c| matches(filter, &c.name, &c.type_name));
+    }
+    all.retain(|t| filter.is_none() || !t.columns.is_empty());
+    if filter.is_none() {
+        for name in &empty {
+            writeln!(s, "  {name}: empty").ok();
+        }
+    }
+    let value = json!({
+        "path": show(path),
+        "kind": "xlsx",
+        "size_bytes": size,
+        "sheets": all,
+        "empty_sheets": empty,
     });
     Ok((s, value))
 }

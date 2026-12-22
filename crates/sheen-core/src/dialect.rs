@@ -691,6 +691,11 @@ fn is_identifier_like(s: &str) -> bool {
 }
 
 /// Scores `fields` as a header against `rows` below it. `≥ 2` means header.
+/// Do `fields` look like the header of `rows`? Each row has as many fields.
+pub fn looks_like_header(fields: &[String], rows: &[Vec<String>]) -> bool {
+    header_score(fields, rows).0 >= 2
+}
+
 fn header_score(fields: &[String], rows: &[Vec<String>]) -> (i32, String) {
     let mut score = 0;
     let mut why = Vec::new();
@@ -744,7 +749,8 @@ fn header_score(fields: &[String], rows: &[Vec<String>]) -> (i32, String) {
     (score, why.join(", "))
 }
 
-fn unique_names(fields: &[String], columns: usize) -> Vec<String> {
+/// Column names from header fields: `col_N` for an empty one, `_2`, `_3`, ... for repeats.
+pub fn unique_names(fields: &[String], columns: usize) -> Vec<String> {
     let mut seen = HashSet::new();
     (0..columns)
         .map(|i| {

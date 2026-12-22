@@ -1,8 +1,8 @@
 # sheen
 
 **Put a shine on raw data dumps.** `sheen` is a fast, single-binary CLI written in Rust. It turns messy
-data dumps (CSV, TSV, JSON, JSONL, PostgreSQL `COPY`, MySQL dumps, SQLite, gzipped or not, in any
-encoding) into clean Parquet, then lets you inspect and search them.
+data dumps (CSV, TSV, JSON, JSONL, PostgreSQL `COPY`, MySQL dumps, SQLite, Excel, gzipped or not, in
+any encoding) into clean Parquet, then lets you inspect and search them.
 
 One tool, many subcommands: pipe-friendly, quiet when asked, JSON when asked, fast by default.
 
@@ -44,11 +44,11 @@ and tell you exactly what it found.
 
 | `sheen`&nbsp;command | What it does |
 |:--|:--|
-| `analyze`  | Check files: encoding (BOM, invalid UTF-8 with byte offsets, code-page guess), format, CSV dialect. Prints the exact `sheen convert` command to run next. Parquet: schema from the footer only. SQLite: tables and declared types. |
-| `convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite\|mysql`. Skips junk lines before the header, streams in bounded memory, writes `NAME.parquet.part` and renames it when done. Rows with the wrong field count (or a value that doesn't fit the column type) go to `NAME.parquet.rejects` with their line number; JSON values that don't fit go to an `_extra` column. JSON arrays and concatenated objects too; `--flatten` turns nested objects into `a.b.c` columns. SQLite: every table (or `--table`, `-q`), typed by the values actually stored. MySQL dumps (`mysqldump`, phpMyAdmin): every table in one pass, typed by its `CREATE TABLE`. `--partition-rows` / `--partition-mem` write `NAME_0.parquet`, `NAME_1.parquet`, …; after an interruption `--resume` continues and gives the same files as an uninterrupted run. |
+| `analyze`  | Check files: encoding (BOM, invalid UTF-8 with byte offsets, code-page guess), format, CSV dialect. Prints the exact `sheen convert` command to run next. Parquet: schema from the footer only. SQLite: tables and declared types. Excel: sheets, their header row and column types. |
+| `convert`  | Any supported input → Parquet. Auto-detects the format, or force it with `-f csv\|tsv\|json\|jsonl\|pgcopy\|sqlite\|mysql\|xlsx`. Skips junk lines before the header, streams in bounded memory, writes `NAME.parquet.part` and renames it when done. Rows with the wrong field count (or a value that doesn't fit the column type) go to `NAME.parquet.rejects` with their line number; JSON values that don't fit go to an `_extra` column. JSON arrays and concatenated objects too; `--flatten` turns nested objects into `a.b.c` columns. SQLite: every table (or `--table`, `-q`), typed by the values actually stored. MySQL dumps (`mysqldump`, phpMyAdmin): every table in one pass, typed by its `CREATE TABLE`. Excel (`.xlsx`, `.xlsm`): every sheet with data (or `--sheet`), with rows above the header skipped, dates as ISO text and error cells as NULL. `--partition-rows` / `--partition-mem` write `NAME_0.parquet`, `NAME_1.parquet`, …; after an interruption `--resume` continues and gives the same files as an uninterrupted run. |
 | `fix-utf8` | Stream a text file into a clean UTF-8 copy, transcoding from a detected or given code page (`--from cp1251`). |
-| `schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. SQLite: tables and declared types. Has `--filter` and `-j`. |
-| `head`     | First N rows of a Parquet file or SQLite table (`--table`), or first N lines of a text file in any encoding, compressed or not. |
+| `schema`   | Columns and types of Parquet files, read from the footer only, so it's instant even on huge files over SMB. SQLite: tables and declared types. Excel: sheets and column types. Has `--filter` and `-j`. |
+| `head`     | First N rows of a Parquet file SQLite table (`--table`) or Excel sheet (`--sheet`), or first N lines of a text file in any encoding, compressed or not. |
 | `search`   | Substring, `a\|b` OR, `--exact`, `--prefix` or `--regex` search across many Parquet files, folders and globs, in parallel over row groups. Searches every text column by default, nested ones too; `-c emails.email` reaches into lists of structs. `-i`, `-n limit`, `--ordered`. Each match comes with `_file` and `_row`, as a table, `-j` JSON Lines, or `-o` CSV, JSON Lines or Parquet. `--exact` and `--prefix` skip row groups by statistics and bloom filters. Exit code 3 when nothing matched. |
 | `grep`     | Lines that match, in text files of any encoding, compressed or inside zip and tar archives, in parallel. `a\|b` OR, `-i`, `--regex`, `-n limit`, `--glob` for files or archive members. Prints `file:line:text`, or `-j` JSON Lines; `-o` writes `.csv` or `.jsonl`, or only the lines to any other name. Exit code 3 when nothing matched. |
 | `ls`       | The files that a folder, glob or archive stands for, one per line, ready to pipe into another command. `-j` adds sizes. |
@@ -187,7 +187,7 @@ flowchart TB
         direction LR
         detect["detect<br/>magic bytes, sniffing"] --> decompress["decompress<br/>gz · zst · bz2 · xz"]
         decompress --> decode["decode<br/>BOM, UTF-16/32, code pages"]
-        decode --> parse["parse<br/>csv · jsonl · json · pgcopy<br/>sqlite · mysql · torrent"]
+        decode --> parse["parse<br/>csv · jsonl · json · pgcopy<br/>sqlite · mysql · xlsx · torrent"]
     end
 
     sources --> batches(["Arrow RecordBatches"])
@@ -201,14 +201,14 @@ flowchart TB
 
 - Text formats share one pipeline: a reader cuts the input into blocks at record boundaries,
   workers parse them into Arrow batches, and one writer puts them out in order.
-- SQLite tables and MySQL dumps have readers of their own and use the same writer.
+- SQLite tables, MySQL dumps and Excel sheets have readers of their own and use the same writer.
 - Schema handling: the schema is inferred from the first batch, and later batches are reconciled
   to it (columns widened, missing columns filled with nulls). `--all-text` skips inference.
 
 ### Built with
 
 `clap` (CLI) · `arrow` / `parquet` (arrow-rs) · `crossbeam-channel` (parallel pipelines) ·
-`encoding_rs` + `chardetng` (encodings) · `serde_json` · `rusqlite` (bundled) · `flate2` / `zstd` /
+`encoding_rs` + `chardetng` (encodings) · `serde_json` · `rusqlite` (bundled) · `calamine` (Excel) · `flate2` / `zstd` /
 `bzip2` / `liblzma` · `memchr` / `aho-corasick` / `regex` (search) · `indicatif` (progress) ·
 `mongodb` (optional feature).
 
@@ -250,7 +250,7 @@ run `xattr -d com.apple.quarantine sheen`. Homebrew and Cargo installs are not a
 - [x] Archives (zip, tar, tgz) as inputs: `ls`, `grep` and `convert` members without unpacking
 - [x] MySQL dumps and `.sql` files with `INSERT` statements
 - [x] Config file
-- [ ] More sources: XLSX
+- [x] Excel workbooks (`.xlsx`, `.xlsm`)
 
 ## Contributing
 

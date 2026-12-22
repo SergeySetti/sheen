@@ -1,8 +1,10 @@
-//! `sheen convert`: CSV, TSV, JSON, JSON Lines, PostgreSQL COPY text, SQLite and
-//! MySQL dumps to Parquet.
+//! `sheen convert`: CSV, TSV, JSON, JSON Lines, PostgreSQL COPY text, SQLite,
+//! MySQL dumps and Excel workbooks to Parquet.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use anyhow::{Context, bail};
 use serde_json::json;
@@ -16,6 +18,8 @@ use sheen_formats::convert::{
     self, Codec, ConvertOptions, Layout, MysqlJob, MysqlTarget, Partitions, SqliteSource, Summary,
     TextInput,
 };
+
+use sheen_formats::xlsx::{SheetInfo, SheetOptions, Workbook};
 
 use crate::cli::{Compression, ConvertArgs, Format, GlobalOpts};
 use crate::inputs;
@@ -50,7 +54,8 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
     if inputs.files.is_empty() {
         bail!("no input files");
     }
-    let (mut dbs, mut texts, mut dumps) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut dbs, mut texts, mut dumps, mut books) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for f in inputs.files {
         match text::probe(&f) {
             Ok((FileKind::Sqlite, comp)) => match text::require_plain(&f, FileKind::Sqlite, comp) {
@@ -60,6 +65,7 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
                     failed += 1;
                 }
             },
+            Ok((FileKind::Xlsx, _)) => books.push(f),
             Ok((kind, _)) => match mysql_input(&f, kind, args) {
                 Ok(Some(d)) => dumps.push(d),
                 Ok(None) => texts.push(f),
@@ -77,10 +83,11 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
     if dbs.is_empty() && args.query.is_some() {
         bail!("-q is for SQLite databases, and no input is one");
     }
-    if dbs.is_empty() && dumps.is_empty() && (!args.table.is_empty() || args.list_tables) {
+    let tables = !args.table.is_empty() || args.list_tables;
+    if dbs.is_empty() && dumps.is_empty() && books.is_empty() && tables {
         bail!(
-            "--table and --list-tables are for SQLite databases and MySQL dumps, and no input \
-             is one"
+            "--table and --list-tables are for SQLite databases, MySQL dumps and Excel \
+             workbooks, and no input is one"
         );
     }
     if args.resume && !dumps.is_empty() {
@@ -93,13 +100,21 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
         for d in &dumps {
             list_tables(&d.path, &convert::list_mysql_tables(d)?, ui)?;
         }
+        for b in &books {
+            list_tables(b, &list_sheets(b, args)?, ui)?;
+        }
         return Ok(ExitCode::SUCCESS);
     }
-    let kinds = [dbs.is_empty(), texts.is_empty(), dumps.is_empty()];
+    let kinds = [
+        dbs.is_empty(),
+        texts.is_empty(),
+        dumps.is_empty(),
+        books.is_empty(),
+    ];
     if kinds.iter().filter(|none| !**none).count() > 1 && is_file_target(args.output.as_deref()) {
         bail!(
             "-o FILE takes one kind of input, but there are several among SQLite databases, \
-             MySQL dumps and other text files; convert them separately, or give -o a folder"
+             MySQL dumps, Excel workbooks and other text files; convert them separately, or give -o a folder"
         );
     }
 
@@ -113,6 +128,25 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
                 failed += 1;
             }
         }
+    }
+    let mut sheets = 0;
+    for b in &books {
+        match xlsx_jobs(b, args, ui) {
+            Ok(j) => {
+                sheets += j.len();
+                work.extend(j);
+            }
+            Err(e) => {
+                ui.error(format!("{e:#}"));
+                failed += 1;
+            }
+        }
+    }
+    if sheets > 1 && is_file_target(args.output.as_deref()) {
+        bail!(
+            "-o FILE takes one sheet, but there are {sheets}; give --sheet NAME, or -o a folder \
+             (ending in /)"
+        );
     }
     work.extend(mysql_jobs(dumps, args));
     if !texts.is_empty() {
@@ -136,6 +170,9 @@ pub(crate) fn run(args: &ConvertArgs, global: &GlobalOpts) -> anyhow::Result<Exi
             }
             Job::Sqlite(db, src, out) => {
                 convert_sqlite(db, src, out, args, parts, global, ui).map(|s| s.rejects)
+            }
+            Job::Xlsx(book, info, out) => {
+                convert_xlsx(book, info, out, args, parts, global, ui).map(|s| s.rejects)
             }
             Job::Mysql(inputs, out) => convert_mysql(inputs, out, args, parts, global, ui),
         };
@@ -161,12 +198,21 @@ enum Job {
     Text(Vec<PathBuf>, PathBuf),
     Sqlite(PathBuf, SqliteSource, PathBuf),
     Mysql(Vec<TextInput>, MysqlTarget),
+    /// A sheet of a workbook, which its other jobs share.
+    Xlsx(Rc<RefCell<Book>>, Box<SheetInfo>, PathBuf),
+}
+
+/// An open workbook and how to read its sheets.
+struct Book {
+    path: PathBuf,
+    book: Workbook,
+    opts: SheetOptions,
 }
 
 impl Job {
     fn output(&self) -> &Path {
         match self {
-            Self::Text(_, o) | Self::Sqlite(_, _, o) => o,
+            Self::Text(_, o) | Self::Sqlite(_, _, o) | Self::Xlsx(_, _, o) => o,
             Self::Mysql(_, MysqlTarget::File(o) | MysqlTarget::Folder(o)) => o,
         }
     }
@@ -403,6 +449,109 @@ fn sqlite_jobs(db: &Path, args: &ConvertArgs) -> anyhow::Result<Vec<Job>> {
             Job::Sqlite(db.to_path_buf(), SqliteSource::Table(t), out)
         })
         .collect())
+}
+
+/// `--list-tables` for a workbook.
+fn list_sheets(path: &Path, args: &ConvertArgs) -> anyhow::Result<Vec<convert::TableInfo>> {
+    let (sheets, empty) = crate::schema::sheets(path, &text::sheet_options(&args.text, &[]))?;
+    let found = sheets.into_iter().map(|s| convert::TableInfo {
+        name: s.name,
+        kind: if s.hidden { "hidden" } else { "sheet" }.into(),
+        rows: s.rows,
+        columns: s.columns.len(),
+    });
+    let empty = empty.into_iter().map(|name| convert::TableInfo {
+        name,
+        kind: "empty".into(),
+        rows: 0,
+        columns: 0,
+    });
+    Ok(found.chain(empty).collect())
+}
+
+/// Which sheets of a workbook go where. One sheet with data: like a text file, to
+/// `NAME.parquet`; several: to `NAME_parquet/<sheet>.parquet`, both next to the workbook or in
+/// the folder of `-o`.
+fn xlsx_jobs(path: &Path, args: &ConvertArgs, ui: Ui) -> anyhow::Result<Vec<Job>> {
+    let mut book = Workbook::open(path)?;
+    let opts = text::sheet_options(&args.text, &args.names);
+    let mut found = Vec::new();
+    for name in book.select(&args.table)? {
+        match book.survey(&name, &opts, 0, None)? {
+            Some(i) => found.push(i),
+            None => ui.info(format!("{}: sheet {name:?} is empty, skipped", show(path))),
+        }
+    }
+    if found.is_empty() {
+        bail!("{}: no sheet with data", show(path));
+    }
+    let one = found.len() == 1;
+    let place = |file: PathBuf| match &args.output {
+        Some(o) if is_file_target(Some(o)) => o.clone(),
+        Some(o) => o.join(file.file_name().unwrap_or_default()),
+        None => file,
+    };
+    let book = Rc::new(RefCell::new(Book {
+        path: path.to_path_buf(),
+        book,
+        opts,
+    }));
+    Ok(found
+        .into_iter()
+        .map(|info| {
+            let out = if one {
+                place(text::parquet_target(path))
+            } else {
+                let name = sheen_core::path::safe_file_name(&info.name);
+                match &args.output {
+                    Some(o) if is_file_target(Some(o)) => o.clone(),
+                    _ => place(text::tables_target(path)).join(format!("{name}.parquet")),
+                }
+            };
+            Job::Xlsx(Rc::clone(&book), Box::new(info), out)
+        })
+        .collect())
+}
+
+fn convert_xlsx(
+    book: &RefCell<Book>,
+    info: &SheetInfo,
+    out: &Path,
+    args: &ConvertArgs,
+    parts: Partitions,
+    global: &GlobalOpts,
+    ui: Ui,
+) -> anyhow::Result<Summary> {
+    let Book { path, book, opts } = &mut *book.borrow_mut();
+    if text::same_file(path, out) {
+        bail!("{}: the output would overwrite the input", show(out));
+    }
+    check_target(out, args, parts, ui)?;
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| show(dir))?;
+    }
+    let mut about = match info.header_row {
+        Some(r) => format!("header on row {r}"),
+        None => format!("no header, data from row {}", info.first_row),
+    };
+    if !info.preamble.is_empty() {
+        let n = info.preamble.len();
+        let rows = if n == 1 { "row" } else { "rows" };
+        about += &format!(" ({n} {rows} above the table)");
+    }
+    ui.info(format!(
+        "{}: Excel, sheet {:?}{}, {about}",
+        show(path),
+        info.name,
+        if info.hidden { " (hidden)" } else { "" }
+    ));
+    let copts = options(args, parts, global, false, String::new());
+    let bar = ui.bar();
+    let s = book.convert(info, opts, out, &copts, &mut |p| show_progress(&bar, p));
+    drop(bar);
+    let s = s?;
+    report(&s, global.stats, ui)?;
+    Ok(s)
 }
 
 /// The input if it is a MySQL dump, by `-f` or by how it starts.
@@ -657,6 +806,13 @@ fn report(s: &Summary, stats: bool, ui: Ui) -> anyhow::Result<()> {
             thousands(s.extra_values)
         ));
     }
+    if s.error_cells > 0 {
+        notes.push(format!(
+            "{} cell{} with an error such as #N/A became NULL",
+            thousands(s.error_cells),
+            if s.error_cells == 1 { "" } else { "s" }
+        ));
+    }
     if s.replacements > 0 {
         notes.push(format!(
             "{} bytes that didn't decode became U+FFFD",
@@ -696,6 +852,7 @@ fn prepare(path: &Path, args: &ConvertArgs) -> anyhow::Result<Prepared> {
             text::require_plain(path, kind, comp)?;
             bail!("a SQLite database");
         }
+        FileKind::Xlsx => bail!("an Excel workbook"),
         FileKind::Text => {}
     }
     let forced = text::encoding(args.text.from.as_deref())?;
@@ -712,6 +869,7 @@ fn prepare(path: &Path, args: &ConvertArgs) -> anyhow::Result<Prepared> {
         Some(Format::Jsonl) => TextFormat::Jsonl,
         Some(Format::Json) => TextFormat::Json,
         Some(Format::Pgcopy) => TextFormat::Pgcopy,
+        Some(Format::Xlsx) => bail!("-f xlsx: not an Excel workbook"),
         Some(Format::Sqlite) => bail!("-f sqlite: not a SQLite database"),
         Some(Format::Mysql) => TextFormat::Mysql,
     };

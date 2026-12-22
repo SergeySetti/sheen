@@ -113,10 +113,15 @@ fn read(input: &Path) -> anyhow::Result<ParquetInfo> {
                 show(input)
             )
         }
-        FileKind::Sqlite => bail!(
-            "{}: an SQLite database; `sheet` needs Parquet. Convert it first:\n  \
+        FileKind::Sqlite | FileKind::Xlsx => bail!(
+            "{}: {}; `sheet` needs Parquet. Convert it first:\n  \
              sheen convert {}",
             show(input),
+            if kind == FileKind::Xlsx {
+                "an Excel workbook"
+            } else {
+                "an SQLite database"
+            },
             quote(&show(input))
         ),
     }

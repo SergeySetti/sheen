@@ -130,6 +130,7 @@ fn analyze_any(path: &Path, args: &AnalyzeArgs) -> anyhow::Result<(String, serde
     match kind {
         FileKind::Parquet => parquet(path),
         FileKind::Sqlite => sqlite(path),
+        FileKind::Xlsx => xlsx(path, args),
         FileKind::Text => {
             let r = analyze(path, args)?;
             Ok((render(&r), serde_json::to_value(&r)?))
@@ -294,6 +295,82 @@ fn sqlite(path: &Path) -> anyhow::Result<(String, serde_json::Value)> {
     Ok((s, value))
 }
 
+fn xlsx(path: &Path, args: &AnalyzeArgs) -> anyhow::Result<(String, serde_json::Value)> {
+    let size = std::fs::metadata(path)?.len();
+    let (sheets, empty) = crate::schema::sheets(path, &text::sheet_options(&args.text, &[]))?;
+    let p = quote(&show(path));
+    let mut commands = vec![format!("sheen convert {p}")];
+    if let [_, second, ..] = sheets.as_slice() {
+        commands.push(format!("sheen convert {p} --sheet {}", quote(&second.name)));
+    }
+    commands.push(format!("sheen head {p} -n 5"));
+    let mut notes = Vec::new();
+    let errors: u64 = sheets.iter().map(|s| s.error_cells).sum();
+    if errors > 0 {
+        notes.push(format!(
+            "{} cell{} with an error such as #N/A: NULL after convert",
+            thousands(errors),
+            if errors == 1 { "" } else { "s" }
+        ));
+    }
+
+    let mut s = String::new();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    writeln!(s, "{name}  (Excel workbook)").ok();
+    writeln!(s, "  path       {}", show(path)).ok();
+    writeln!(s, "  size       {}", bytes(size)).ok();
+    writeln!(s, "Sheets ({})", sheets.len() + empty.len()).ok();
+    for t in &sheets {
+        let hidden = if t.hidden { " (hidden)" } else { "" };
+        let header = match t.header_row {
+            Some(r) => format!("header on row {r}"),
+            None => format!("no header, data from row {}", t.first_row),
+        };
+        let above = match t.preamble.len() {
+            0 => String::new(),
+            1 => ", 1 row above the table".into(),
+            n => format!(", {n} rows above the table"),
+        };
+        writeln!(
+            s,
+            "  {}{hidden}: {} rows, {} columns, {header}{above}",
+            t.name,
+            thousands(t.rows),
+            t.columns.len()
+        )
+        .ok();
+        let cols: Vec<String> = t
+            .columns
+            .iter()
+            .map(|c| format!("{} {}", c.name, c.type_name))
+            .collect();
+        writeln!(s, "    {}", cols.join(", ")).ok();
+    }
+    for e in &empty {
+        writeln!(s, "  {e}: empty").ok();
+    }
+    for n in &notes {
+        writeln!(s, "  note       {n}").ok();
+    }
+    writeln!(s, "Next").ok();
+    for c in &commands {
+        writeln!(s, "  {c}").ok();
+    }
+    let value = json!({
+        "path": show(path),
+        "kind": "xlsx",
+        "size_bytes": size,
+        "sheets": sheets,
+        "empty_sheets": empty,
+        "commands": commands,
+        "notes": notes,
+    });
+    Ok((s, value))
+}
+
 fn analyze(path: &Path, args: &AnalyzeArgs) -> anyhow::Result<Report> {
     let forced = text::encoding(args.text.from.as_deref())?;
     let st = encoding::scan(
@@ -310,6 +387,7 @@ fn analyze(path: &Path, args: &AnalyzeArgs) -> anyhow::Result<Report> {
         Some(Format::Jsonl) => TextFormat::Jsonl,
         Some(Format::Json) => TextFormat::Json,
         Some(Format::Pgcopy) => TextFormat::Pgcopy,
+        Some(Format::Xlsx) => anyhow::bail!("-f xlsx: {} is not an Excel workbook", show(path)),
         Some(Format::Sqlite) => anyhow::bail!("-f sqlite: {} is not a SQLite database", show(path)),
         Some(Format::Mysql) => TextFormat::Mysql,
     };

@@ -8,6 +8,7 @@ use sheen_core::container;
 use sheen_core::dialect::{self, DialectOptions};
 use sheen_core::encoding::TextEncoding;
 use sheen_core::sniff::FileKind;
+use sheen_formats::xlsx::SheetOptions;
 
 use crate::cli::{Preamble, TextOpts};
 
@@ -18,7 +19,26 @@ pub(crate) const ARCHIVE: &str =
 /// The kind of file at `path`, from its first (decompressed) bytes, and its compression.
 pub(crate) fn probe(path: &Path) -> anyhow::Result<(FileKind, Compression)> {
     let (compression, head) = compress::peek(path, 512)?;
+    if container::split(path).is_none() && !compression.is_compressed() {
+        if container::is_workbook(path) {
+            return Ok((FileKind::Xlsx, compression));
+        }
+        if container::is_ole(&head) {
+            bail!(
+                "{}: an old Office document (.xls) or one with a password; save it as .xlsx \
+                 without a password first",
+                crate::ui::show(path)
+            );
+        }
+    }
     if container::is_archive(&head) {
+        let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
+        if container::split(path).is_none() && (ext == "xlsx" || ext == "xlsm") {
+            bail!(
+                "{}: not a readable Excel workbook; it may be damaged or cut off",
+                crate::ui::show(path)
+            );
+        }
         bail!("{}: {ARCHIVE}", crate::ui::show(path));
     }
     Ok((FileKind::detect(&head), compression))
@@ -31,6 +51,7 @@ pub(crate) fn require_plain(path: &Path, kind: FileKind, c: Compression) -> anyh
         let what = match kind {
             FileKind::Parquet => "Parquet file",
             FileKind::Sqlite => "SQLite database",
+            FileKind::Xlsx => "Excel workbook",
             FileKind::Text => return Ok(()),
         };
         if in_archive {
@@ -61,12 +82,28 @@ pub(crate) fn require_text(path: &Path, command: &'static str) -> anyhow::Result
             "{}: SQLite database; `{command}` works on text files",
             crate::ui::show(path)
         ),
+        FileKind::Xlsx => bail!(
+            "{}: Excel workbook; `{command}` works on text files",
+            crate::ui::show(path)
+        ),
     }
 }
 
 /// `--from`, parsed.
 pub(crate) fn encoding(from: Option<&str>) -> anyhow::Result<Option<TextEncoding>> {
     Ok(from.map(TextEncoding::from_label).transpose()?)
+}
+
+/// Where the table of a sheet starts, by the same options as for text: lines are rows.
+pub(crate) fn sheet_options(t: &TextOpts, names: &[String]) -> SheetOptions {
+    SheetOptions {
+        skip_rows: t.skip_lines,
+        header_row: t.header_line,
+        no_header: t.no_header,
+        no_preamble: t.preamble == Preamble::None,
+        names: names.to_vec(),
+        nulls: t.null.clone(),
+    }
 }
 
 /// The dialect overrides of `TextOpts`.

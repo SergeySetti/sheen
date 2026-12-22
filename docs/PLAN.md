@@ -609,3 +609,20 @@ Known: the static Linux binaries are slow at parsing. On the 200 MB trial file t
 10 to 11 s of worker time on Linux and 1 to 2 s on macOS and Windows, so `convert` took 3.2 to 3.4 s
 in all against 1.1 to 2.6 s. The likely cause is musl's memory allocator under many threads; not
 yet confirmed.
+
+### 5.10 Excel workbooks
+
+`.xlsx` and `.xlsm`, recognized by what is in the zip file, not by name (`sheen-formats/src/xlsx.rs`,
+on top of `calamine`). A sheet is streamed twice: once to find the table, its header and the column
+types from every value, once to write. Only the shared strings are in memory.
+
+- One sheet with data goes to `NAME.parquet`; several go to `NAME_parquet/<sheet>.parquet`.
+  Hidden sheets are converted too and marked; empty ones are named and skipped.
+- The table starts at the first row that is at least 70 % as full as the median of the first 100.
+  Whether that row is a header is decided as for CSV, over the columns that have a name.
+- Dates and times become ISO 8601 text, as from the other sources; durations `HH:MM:SS`. Error cells
+  become NULL and are counted. Formulas give the value that Excel saved.
+- Not supported: `.xls`, `.xlsb`, `.ods`, password-protected workbooks (a clear error for `.xls` and
+  protected ones), and workbooks inside archives.
+
+Tests: `crates/sheen-cli/tests/xlsx.rs`, with fixtures from `tests/gen/make_xlsx.py` (openpyxl).

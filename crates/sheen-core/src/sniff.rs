@@ -13,6 +13,9 @@ pub enum FileKind {
     Parquet,
     /// SQLite 3 database.
     Sqlite,
+    /// Excel workbook (`.xlsx`, `.xlsm`). It is a zip file, so its first bytes don't tell: see
+    /// `container::is_workbook`.
+    Xlsx,
     /// Anything else: treated as text.
     Text,
 }

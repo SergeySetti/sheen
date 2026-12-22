@@ -94,7 +94,9 @@ pub fn detect(path: &Path) -> Result<Option<Kind>> {
     let mut f = File::open(path).map_err(|e| Error::io(path, e))?;
     let n = read_full(&mut f, &mut magic).map_err(|e| Error::io(path, e))?;
     if is_zip(&magic[..n]) {
-        return Ok((!ends_with(path, &NOT_ARCHIVES)).then_some(Kind::Zip));
+        let document =
+            ends_with(path, &NOT_ARCHIVES) || (!has_archive_name(path) && is_workbook(path));
+        return Ok((!document).then_some(Kind::Zip));
     }
     drop(f);
     let mut o = compress::open(path)?;
@@ -114,6 +116,24 @@ fn is_zip(b: &[u8]) -> bool {
     [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"]
         .iter()
         .any(|m| b.starts_with(*m))
+}
+
+/// Is the file at `path` an Excel workbook (`.xlsx`, `.xlsm`), by what is in the zip file?
+pub fn is_workbook(path: &Path) -> bool {
+    let Ok(zip) = File::open(path).map(zip::ZipArchive::new) else {
+        return false;
+    };
+    zip.is_ok_and(|z| {
+        z.file_names().flatten().any(|n| {
+            let n = n.trim_start_matches('/').to_ascii_lowercase();
+            n.starts_with("xl/workbook") && n.ends_with(".xml")
+        })
+    })
+}
+
+/// Is this the start of an OLE file: an old Office document (`.xls`), or a protected one?
+pub fn is_ole(head: &[u8]) -> bool {
+    head.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")
 }
 
 /// Do these first 512 (decompressed) bytes belong to a zip or tar?
@@ -460,11 +480,10 @@ fn open_zip(a: &Archive, m: &Member) -> Result<Box<dyn Read + Send>, ZipOpen> {
             "encrypted; unpack it with its password first".into(),
         ));
     }
-    #[allow(deprecated)] // The numbers are what the zip format defines.
-    let method = match e.compression() {
-        zip::CompressionMethod::Unsupported(n) => n,
-        _ => 0,
-    };
+    // The number, not the variant: which variants exist depends on the features of `zip` that
+    // any other crate in the build turns on.
+    #[allow(deprecated)]
+    let method = e.compression().to_u16();
     let start = e
         .data_start()
         .ok_or_else(|| ZipOpen::Unsupported("damaged zip archive".into()))?;

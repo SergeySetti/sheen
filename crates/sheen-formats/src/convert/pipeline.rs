@@ -266,6 +266,7 @@ pub fn run(
             repeated_headers: totals.repeated_headers,
             comments: totals.comments,
             extra_values: totals.extra_values,
+            error_cells: 0,
             replacements: read.replacements,
             forced_cuts: read.forced_cuts,
             bytes_read,
