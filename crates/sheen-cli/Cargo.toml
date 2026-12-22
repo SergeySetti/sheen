@@ -31,6 +31,10 @@ sheen-search.workspace = true
 sheen-torrent.workspace = true
 terminal_size.workspace = true
 
+# musl's own allocator is slow with many threads.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+
 [features]
 # `--mongo-db` for `torrent` and `analyze`.
 mongo = ["sheen-formats/mongo"]

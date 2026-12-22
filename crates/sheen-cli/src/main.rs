@@ -27,6 +27,11 @@ use std::process::ExitCode;
 
 use crate::cli::{Cli, Command};
 
+/// musl's allocator takes one lock for all threads, which made parsing several times slower.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     match config::parse().and_then(|cli| run(&cli)) {
         Ok(code) => code,
