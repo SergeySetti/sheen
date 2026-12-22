@@ -20,3 +20,5 @@ target/
 
 # Local sample with real dump data: never commit
 docs/test.txt
+# For local manual testing
+/data/

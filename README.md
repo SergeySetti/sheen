@@ -5,10 +5,9 @@ data dumps (CSV, TSV, JSON, JSONL, PostgreSQL `COPY`, MySQL dumps, SQLite, gzipp
 encoding) into clean Parquet, then lets you inspect and search them.
 
 One tool, many subcommands: pipe-friendly, quiet when asked, JSON when asked, fast by default.
-Each format is plain Rust code behind a small trait.
 
-> Status: M8. Every command and source works, with a config file and an optional MongoDB sink. Next
-> is the first release. See [docs/PLAN.md](docs/PLAN.md).
+> Status: every command and source works; the first release (M9) is being prepared, so the install
+> options below arrive with it. See [docs/PLAN.md](docs/PLAN.md).
 
 ![sheen convert turns a CSV file into Parquet with a live progress bar and, with --stats, the time each phase took](docs/gifs/convert.gif)
 
@@ -37,8 +36,7 @@ and tell you exactly what it found.
 - **Pipe-friendly.** Inputs come from arguments, from `-l list.txt`, or from stdin. Results go to
   stdout, logs to stderr. `--silent` prints only results, `-j` prints JSON Lines, and `--stats`
   shows live progress.
-- **Modular.** Sources, sinks and commands are Rust modules behind traits.
-  Adding a format means adding one file.
+- **Modular.** Formats, search and torrents are separate crates; each command is a module.
 - **Network paths are first-class.** UNC (`\\nas\share\x`), `//server/share/x`, `smb://` and
   `file:///` paths are normalized.
 
@@ -201,27 +199,41 @@ flowchart TB
     end
 ```
 
-- `Source` trait: `detect(&head) -> Confidence`, then `batches() -> impl Iterator<Item = RecordBatch>`.
-- `Sink` trait: `write(batch)`, `finish() -> Summary`.
-- Commands put sources and sinks together. A new format is one `Source` impl plus registration.
+- Text formats share one pipeline: a reader cuts the input into blocks at record boundaries,
+  workers parse them into Arrow batches, and one writer puts them out in order.
+- SQLite tables and MySQL dumps have readers of their own and use the same writer.
 - Schema handling: the schema is inferred from the first batch, and later batches are reconciled
   to it (columns widened, missing columns filled with nulls). `--all-text` skips inference.
 
-### Planned stack
+### Built with
 
-`clap` (CLI) · `arrow` / `parquet` (arrow-rs) · `rayon` (parallelism) · `encoding_rs` + `chardetng`
-(encodings) · `csv` · `simd-json` / `serde_json` · `rusqlite` (bundled) · `flate2` / `zstd` ·
-`memchr` / `aho-corasick` / `regex` (search) · `indicatif` (progress) · `mongodb` (optional
-feature).
+`clap` (CLI) · `arrow` / `parquet` (arrow-rs) · `crossbeam-channel` (parallel pipelines) ·
+`encoding_rs` + `chardetng` (encodings) · `serde_json` · `rusqlite` (bundled) · `flate2` / `zstd` /
+`bzip2` / `liblzma` · `memchr` / `aho-corasick` / `regex` (search) · `indicatif` (progress) ·
+`mongodb` (optional feature).
 
 ## Install
 
+**Prebuilt binaries** for Windows (x86_64), Linux and macOS (x86_64 and ARM) are on the
+[Releases page](https://github.com/SergeySetti/sheen/releases), with `SHA256SUMS`. Unpack the archive
+and put `sheen` on your `PATH`. They include the MongoDB sink; the Linux ones run on any distribution.
+
+**Homebrew** (macOS and Linux):
+
 ```sh
-cargo install sheen-cli      # the binary is `sheen`
-cargo install sheen-cli --features mongo
+brew tap SergeySetti/sheen https://github.com/SergeySetti/sheen
+brew install sheen
 ```
 
-Prebuilt binaries for Windows, Linux and macOS will be on the Releases page.
+**Cargo** (Rust 1.89 or newer and a C compiler):
+
+```sh
+cargo install sheen-cli                    # the binary is `sheen`
+cargo install sheen-cli --features mongo   # with the MongoDB sink
+```
+
+The macOS binaries are not signed. If you downloaded one with a browser, macOS blocks it until you
+run `xattr -d com.apple.quarantine sheen`. Homebrew and Cargo installs are not affected.
 
 ## Roadmap
 
@@ -242,9 +254,9 @@ Prebuilt binaries for Windows, Linux and macOS will be on the Releases page.
 
 ## Contributing
 
-Issues and PRs are welcome. To add a format, implement `Source` in
-`crates/sheen-formats/src/sources/<name>.rs`, add a fixture under `tests/fixtures/`, and register
-it in `crates/sheen-formats/src/sources/mod.rs`.
+Issues and PRs are welcome. Formats live in
+`crates/sheen-formats/src/convert/`; their detection is in `crates/sheen-core/src/sniff.rs`. Add a
+fixture under `tests/fixtures/` with every new one.
 
 ## License
 

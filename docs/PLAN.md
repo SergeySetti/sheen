@@ -306,7 +306,7 @@ they are free for public repositories.
 | `windows-latest` | `x86_64-pc-windows-msvc` | clippy, test |
 | `macos-latest` | `aarch64-apple-darwin` | clippy, test |
 
-Release workflow (on tag): build with `cargo-dist` (or a plain matrix) for Linux x86_64 (musl, so
+Release workflow (on tag): a plain matrix (`release.yml`; see [RELEASE.md](RELEASE.md)) for Linux x86_64 (musl, so
 one binary runs on any distro), Linux aarch64, Windows x86_64, macOS aarch64 and x86_64. Attach
 archives and SHA-256 sums.
 
