@@ -597,14 +597,20 @@ fn utf8_cut(b: &[u8]) -> usize {
 }
 
 fn validate_utf8(data: &[u8], base: u64, st: &mut TextScan) {
+    // The fast check always reads to the end, so it runs only once: in a code page nearly
+    // every letter is invalid, and one such check for each would take minutes.
+    if simdutf8::basic::from_utf8(data).is_ok() {
+        st.multibyte += count_leads(data);
+        return;
+    }
     let mut pos = 0;
     while pos < data.len() {
         let rest = &data[pos..];
-        if simdutf8::basic::from_utf8(rest).is_ok() {
+        // Stops at the first invalid sequence.
+        let Err(e) = simdutf8::compat::from_utf8(rest) else {
             st.multibyte += count_leads(rest);
             return;
-        }
-        let e = simdutf8::compat::from_utf8(rest).expect_err("basic check failed");
+        };
         let valid = e.valid_up_to();
         st.multibyte += count_leads(&rest[..valid]);
         let bad_at = pos + valid;
@@ -845,5 +851,19 @@ mod tests {
             let t = TextEncoding::from_label(e).unwrap();
             assert_eq!(TextEncoding::from_label(&t.name()).unwrap(), t);
         }
+    }
+
+    /// Millions of bytes that aren't UTF-8 once took minutes: each one started a new check of
+    /// all that followed.
+    #[test]
+    fn big_code_page_files_are_quick() {
+        let text = "1;Зоряна Коваль;Київ\n".repeat(100_000);
+        let raw = TextEncoding::from_label("cp1251").unwrap();
+        let raw = encode_for_tests(raw, &text);
+        let t = std::time::Instant::now();
+        let st = super::scan_bytes(&raw, true, None);
+        assert_eq!(st.encoding.name(), "windows-1251");
+        assert!(st.invalid > 300_000);
+        assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
     }
 }
