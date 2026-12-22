@@ -6,8 +6,8 @@ encoding) into clean Parquet, then lets you inspect and search them.
 
 One tool, many subcommands: pipe-friendly, quiet when asked, JSON when asked, fast by default.
 
-> Status: every command and source works; the first release (M9) is being prepared, so the install
-> options below arrive with it. See [docs/PLAN.md](docs/PLAN.md).
+> Status: every command and source works. Before 1.0, options and output may still change between
+> versions. Plans and design notes are in [docs/PLAN.md](docs/PLAN.md).
 
 ![sheen convert turns a CSV file into Parquet with a live progress bar and, with --stats, the time each phase took](docs/gifs/convert.gif)
 
