@@ -10,18 +10,11 @@ Each format is plain Rust code behind a small trait.
 > Status: M8. Every command and source works, with a config file and an optional MongoDB sink. Next
 > is the first release. See [docs/PLAN.md](docs/PLAN.md).
 
-```
-       __
-  ___ / /  ___ ___ ___
- (_-</ _ \/ -_) -_) _ \
-/___/_//_/\__/\__/_//_/   v0.1.0
+![sheen convert turns a CSV file into Parquet with a live progress bar and, with --stats, the time each phase took](docs/gifs/convert.gif)
 
-[INF] Input: dump.csv (91.2 GiB)
-[INF] Encoding: cp1251 (confident), 3 invalid bytes at 0x1F2A0, 0x88123B0, 0x1A0000F1
-[INF] Format: csv, delimiter ';', header yes, 14 columns
-[INF] Writing dump.parquet (zstd)
-[############>-----------]  52%  47.42 GiB / 91.20 GiB  214,699,222 rows  1.71 GiB/s  27s, 25s left
-```
+![sheen grep and sheen search look through the same data](docs/gifs/search.gif)
+
+The recordings are real runs on generated data ([how](docs/gifs/record.py)).
 
 ## Why
 
