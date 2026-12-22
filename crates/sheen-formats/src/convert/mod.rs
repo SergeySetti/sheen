@@ -16,13 +16,13 @@
 //! Partitioned runs write `NAME_<n>.parquet` and a resume sidecar after each part.
 
 mod block;
-mod columns;
+pub(crate) mod columns;
 mod csv;
 mod jsonl;
 mod mysql;
-mod output;
+pub(crate) mod output;
 mod pipeline;
-mod resume;
+pub(crate) mod resume;
 mod sink;
 mod sqlite;
 
@@ -220,6 +220,8 @@ pub struct Summary {
     pub comments: u64,
     /// Values that did not fit their column type and went to `_extra` (JSON only).
     pub extra_values: u64,
+    /// Cells with an error such as `#N/A`, written as NULL (Excel only).
+    pub error_cells: u64,
     /// Bytes that did not decode and became U+FFFD.
     pub replacements: u64,
     /// Blocks cut without a record boundary, because a quoted field ran on too long.

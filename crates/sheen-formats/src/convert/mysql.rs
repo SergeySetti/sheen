@@ -1618,6 +1618,7 @@ pub fn run_mysql(
                 repeated_headers: 0,
                 comments: 0,
                 extra_values: 0,
+                error_cells: 0,
                 replacements: 0,
                 forced_cuts: 0,
                 bytes_read: counter.load(Ordering::Relaxed),

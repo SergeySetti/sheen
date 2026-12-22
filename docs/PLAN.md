@@ -609,3 +609,20 @@ these errors, all fixed:
 should with 24 threads, because musl's allocator takes one lock for all of them. They now use
 mimalloc. On 400 MB of dirty data `convert` went from 7.4 to 8.0 s down to 2.9 to 3.0 s, and peak
 memory from about 1,300 to 850 MiB.
+
+### 5.10 Excel workbooks
+
+`.xlsx` and `.xlsm`, recognized by what is in the zip file, not by name (`sheen-formats/src/xlsx.rs`,
+on top of `calamine`). A sheet is streamed twice: once to find the table, its header and the column
+types from every value, once to write. Only the shared strings are in memory.
+
+- One sheet with data goes to `NAME.parquet`; several go to `NAME_parquet/<sheet>.parquet`.
+  Hidden sheets are converted too and marked; empty ones are named and skipped.
+- The table starts at the first row that is at least 70 % as full as the median of the first 100.
+  Whether that row is a header is decided as for CSV, over the columns that have a name.
+- Dates and times become ISO 8601 text, as from the other sources; durations `HH:MM:SS`. Error cells
+  become NULL and are counted. Formulas give the value that Excel saved.
+- Not supported: `.xls`, `.xlsb`, `.ods`, password-protected workbooks (a clear error for `.xls` and
+  protected ones), and workbooks inside archives.
+
+Tests: `crates/sheen-cli/tests/xlsx.rs`, with fixtures from `tests/gen/make_xlsx.py` (openpyxl).

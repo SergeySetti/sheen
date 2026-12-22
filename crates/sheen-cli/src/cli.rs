@@ -83,9 +83,9 @@ pub(crate) enum Command {
     /// Stream a text file into a clean UTF-8 copy
     #[command(name = "fix-utf8")]
     FixUtf8(FixUtf8Args),
-    /// Columns and types of Parquet files (footer only) and SQLite databases
+    /// Columns and types of Parquet files (footer only), SQLite databases and Excel workbooks
     Schema(SchemaArgs),
-    /// First N rows of a Parquet file or SQLite table, or first N lines of a text file
+    /// First N rows of a Parquet file, SQLite table or Excel sheet, or first N lines of a text file
     Head(HeadArgs),
     /// Search across Parquet files, folders and globs
     Search(SearchArgs),
@@ -181,6 +181,7 @@ pub(crate) enum Format {
     Pgcopy,
     Sqlite,
     Mysql,
+    Xlsx,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -230,15 +231,20 @@ pub(crate) struct ConvertArgs {
     #[arg(long)]
     pub(crate) flatten: bool,
 
-    /// SQLite, MySQL dump: convert only this table (repeatable; default: every table)
-    #[arg(long, value_name = "NAME", conflicts_with = "query")]
+    /// SQLite, MySQL dump, Excel: convert only this table or sheet (repeatable; default: all)
+    #[arg(
+        long,
+        visible_alias = "sheet",
+        value_name = "NAME",
+        conflicts_with = "query"
+    )]
     pub(crate) table: Vec<String>,
 
     /// SQLite: convert the result of this SELECT (needs -o FILE.parquet)
     #[arg(short = 'q', long, value_name = "SQL")]
     pub(crate) query: Option<String>,
 
-    /// SQLite, MySQL dump: list tables and exit
+    /// SQLite, MySQL dump, Excel: list tables or sheets and exit
     #[arg(long)]
     pub(crate) list_tables: bool,
 
@@ -295,7 +301,7 @@ pub(crate) struct FixUtf8Args {
 
 #[derive(Debug, Args)]
 pub(crate) struct SchemaArgs {
-    /// Parquet or SQLite files, folders or globs
+    /// Parquet, SQLite or Excel files, folders or globs
     #[arg(value_name = "PATH")]
     pub(crate) inputs: Vec<String>,
 
@@ -314,8 +320,8 @@ pub(crate) struct HeadArgs {
     #[arg(short = 'n', long, value_name = "N", default_value_t = 10)]
     pub(crate) rows: usize,
 
-    /// SQLite: only this table (default: every table and view)
-    #[arg(long, value_name = "NAME")]
+    /// SQLite, Excel: only this table or sheet (default: all)
+    #[arg(long, visible_alias = "sheet", value_name = "NAME")]
     pub(crate) table: Option<String>,
 }
 
