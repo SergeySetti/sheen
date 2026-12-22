@@ -1,8 +1,11 @@
 name: CI
 
+# Once per change: a push to a branch with a pull request, or a tag, would only repeat it.
 on:
   push:
+    branches: [master]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
