@@ -613,6 +613,8 @@ memory from about 1,300 to 850 MiB.
 0.2.0, also the same day: Excel workbooks (§5.10), and `cargo binstall sheen-cli`, which downloads the
 released program (`binstall.yml` tries it in CI).
 
+0.2.1: `schema` reads MySQL dumps: tables, declared types and row counts.
+
 ### 5.10 Excel workbooks
 
 `.xlsx` and `.xlsm`, recognized by what is in the zip file, not by name (`sheen-formats/src/xlsx.rs`,
