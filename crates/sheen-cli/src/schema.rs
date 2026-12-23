@@ -1,14 +1,16 @@
-//! `sheen schema`: columns and types of Parquet files (footer only), SQLite databases and
-//! Excel workbooks.
+//! `sheen schema`: columns and types of Parquet files (footer only), SQLite databases,
+//! MySQL dumps and Excel workbooks.
 
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::json;
+use sheen_core::container;
 use sheen_core::expand::Archives;
 use sheen_core::fmt::{bytes, thousands};
 use sheen_core::sniff::FileKind;
+use sheen_formats::convert::{self, MysqlTable, TextInput};
 use sheen_formats::parquet_info::{self, Column};
 use sheen_formats::sqlite_info::{self, SqliteTable};
 use sheen_formats::xlsx::{SheetInfo, SheetOptions, Workbook};
@@ -64,10 +66,14 @@ fn schema(path: &Path, filter: Option<&str>) -> anyhow::Result<(String, serde_js
         FileKind::Parquet => parquet(path, filter),
         FileKind::Sqlite => sqlite(path, filter),
         FileKind::Xlsx => xlsx(path, filter),
-        FileKind::Text => anyhow::bail!(
-            "{}: a text file; `schema` reads Parquet, SQLite and Excel (try `sheen analyze`)",
-            show(path)
-        ),
+        FileKind::Text => match text::mysql_input(path, false, None)? {
+            Some(input) => mysql(&input, filter),
+            None => anyhow::bail!(
+                "{}: a text file; `schema` reads Parquet, SQLite, MySQL dumps and Excel (try \
+                 `sheen analyze`)",
+                show(path)
+            ),
+        },
     }
 }
 
@@ -162,6 +168,56 @@ fn sqlite(path: &Path, filter: Option<&str>) -> anyhow::Result<(String, serde_js
         "kind": "sqlite",
         "size_bytes": info.size_bytes,
         "encoding": info.encoding,
+        "tables": tables,
+    });
+    Ok((s, value))
+}
+
+/// A MySQL dump, read to its end: tables can come anywhere in it.
+fn mysql(input: &TextInput, filter: Option<&str>) -> anyhow::Result<(String, serde_json::Value)> {
+    let path = &input.path;
+    let size = std::fs::metadata(container::physical(path))?.len();
+    let all = convert::mysql_schema(input)?;
+    let mut s = format!(
+        "{}: MySQL dump · {} table{} · {}\n",
+        show(path),
+        all.len(),
+        if all.len() == 1 { "" } else { "s" },
+        bytes(size)
+    );
+    let mut tables = Vec::new();
+    for t in all {
+        // Numbered before the filter: the place in the table.
+        let cols: Vec<(usize, &convert::MysqlColumn)> = t
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| matches(filter, &c.name, c.declared_type.as_deref().unwrap_or("")))
+            .map(|(i, c)| (i + 1, c))
+            .collect();
+        if filter.is_some() && cols.is_empty() {
+            continue;
+        }
+        let rows = if t.rows == 1 { "row" } else { "rows" };
+        writeln!(s, "  {} · {} {rows}", t.name, thousands(t.rows)).ok();
+        if t.columns.is_empty() {
+            writeln!(s, "        (the dump doesn't name its columns)").ok();
+        }
+        let lines: Vec<(usize, &str, &str, bool)> = cols
+            .iter()
+            .map(|(i, c)| {
+                let ty = c.declared_type.as_deref().unwrap_or("?");
+                (*i, c.name.as_str(), ty, c.nullable != Some(false))
+            })
+            .collect();
+        s += &column_lines(&lines, "  ");
+        let columns = cols.into_iter().map(|(_, c)| c.clone()).collect();
+        tables.push(MysqlTable { columns, ..t });
+    }
+    let value = json!({
+        "path": show(path),
+        "kind": "mysql",
+        "size_bytes": size,
         "tables": tables,
     });
     Ok((s, value))

@@ -218,6 +218,54 @@ fn mysql_tables_are_listed_and_chosen() {
 }
 
 #[test]
+fn mysql_schema() {
+    let d = dir();
+    let sql = "-- MySQL dump 10.13\n\
+        CREATE TABLE `users` (\n  `id` int(11) unsigned NOT NULL,\n  \
+        `kind` enum('a','b') DEFAULT 'a',\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB;\n\
+        INSERT INTO `users` VALUES (1,'a'),(2,'b');\n\
+        INSERT INTO `named` (`k`, `v`) VALUES (1,'x');\n\
+        INSERT INTO `bare` VALUES (1);\n";
+    std::fs::write(d.path().join("a.sql"), sql).unwrap();
+    let mut gz = flate2::write::GzEncoder::new(
+        File::create(d.path().join("b.sql.gz")).unwrap(),
+        flate2::Compression::fast(),
+    );
+    std::io::Write::write_all(&mut gz, sql.as_bytes()).unwrap();
+    gz.finish().unwrap();
+    let run = |args: &[&str]| {
+        let out = sheen().current_dir(&d).arg("schema").args(args).output();
+        let out = out.unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    let human = run(&["a.sql"]);
+    let (first, rest) = human.split_once('\n').unwrap();
+    assert!(first.contains("MySQL dump · 3 tables"), "{first}");
+    assert_eq!(
+        rest,
+        "  users · 2 rows\n\
+         \x20    1  id    int(11) unsigned  NOT NULL\n\
+         \x20    2  kind  enum('a','b')\n\
+         \x20 named · 1 row\n\
+         \x20    1  k  ?\n\
+         \x20    2  v  ?\n\
+         \x20 bare · 1 row\n\
+         \x20       (the dump doesn't name its columns)\n"
+    );
+
+    let v: Value = serde_json::from_str(&run(&["b.sql.gz", "-j", "--filter", "ENUM"])).unwrap();
+    assert_eq!(v["kind"], "mysql");
+    assert_eq!(
+        v["tables"],
+        json!([{"name": "users", "rows": 2, "columns": [
+            {"name": "kind", "declared_type": "enum('a','b')", "nullable": true}
+        ]}])
+    );
+}
+
+#[test]
 fn mysql_gz_code_page_parts_and_the_suggested_command() {
     let d = dir();
     std::fs::copy(fixture("cp1251.sql"), d.path().join("old.sql")).unwrap();

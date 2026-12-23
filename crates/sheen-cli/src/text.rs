@@ -6,8 +6,9 @@ use anyhow::bail;
 use sheen_core::compress::{self, Compression};
 use sheen_core::container;
 use sheen_core::dialect::{self, DialectOptions};
-use sheen_core::encoding::TextEncoding;
-use sheen_core::sniff::FileKind;
+use sheen_core::encoding::{self, ScanOptions, TextEncoding};
+use sheen_core::sniff::{self, FileKind, TextFormat};
+use sheen_formats::convert::TextInput;
 use sheen_formats::xlsx::SheetOptions;
 
 use crate::cli::{Preamble, TextOpts};
@@ -92,6 +93,37 @@ pub(crate) fn require_text(path: &Path, command: &'static str) -> anyhow::Result
 /// `--from`, parsed.
 pub(crate) fn encoding(from: Option<&str>) -> anyhow::Result<Option<TextEncoding>> {
     Ok(from.map(TextEncoding::from_label).transpose()?)
+}
+
+/// The text file at `path` if it is a MySQL dump: `forced`, or by how it starts. `from`: its
+/// encoding, else detected.
+pub(crate) fn mysql_input(
+    path: &Path,
+    forced: bool,
+    from: Option<&str>,
+) -> anyhow::Result<Option<TextInput>> {
+    let (_, start) = compress::peek(path, 64 << 10)?;
+    let start = String::from_utf8_lossy(&start);
+    if !forced && sniff::text_format(path, &start, false) != TextFormat::Mysql {
+        return Ok(None);
+    }
+    let from = encoding(from)?;
+    // Raw bytes of BLOB columns would mislead the detection, and most dumps say what they are.
+    let encoding = match from {
+        None if start.contains("SET NAMES utf8") => TextEncoding::Utf8,
+        _ => {
+            let opts = ScanOptions {
+                forced: from,
+                ..Default::default()
+            };
+            encoding::scan(path, &opts)?.encoding
+        }
+    };
+    Ok(Some(TextInput {
+        path: path.to_path_buf(),
+        encoding,
+        skip_lines: 0,
+    }))
 }
 
 /// Where the table of a sheet starts, by the same options as for text: lines are rows.

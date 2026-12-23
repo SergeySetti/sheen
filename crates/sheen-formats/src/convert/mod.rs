@@ -31,7 +31,10 @@ use std::path::PathBuf;
 use serde::Serialize;
 use sheen_core::encoding::TextEncoding;
 
-pub use mysql::{MysqlJob, MysqlTarget, list_mysql_tables, mysql_tables_in, run_mysql};
+pub use mysql::{
+    MysqlColumn, MysqlJob, MysqlTable, MysqlTarget, list_mysql_tables, mysql_schema,
+    mysql_tables_in, run_mysql,
+};
 pub use output::part_name;
 pub use pipeline::run;
 pub use resume::{Checkpoint, load as load_checkpoint, progress_path};

@@ -83,7 +83,7 @@ pub(crate) enum Command {
     /// Stream a text file into a clean UTF-8 copy
     #[command(name = "fix-utf8")]
     FixUtf8(FixUtf8Args),
-    /// Columns and types of Parquet files (footer only), SQLite databases and Excel workbooks
+    /// Columns and types of Parquet files (footer only), SQLite databases, MySQL dumps and Excel workbooks
     Schema(SchemaArgs),
     /// First N rows of a Parquet file, SQLite table or Excel sheet, or first N lines of a text file
     Head(HeadArgs),
@@ -301,7 +301,7 @@ pub(crate) struct FixUtf8Args {
 
 #[derive(Debug, Args)]
 pub(crate) struct SchemaArgs {
-    /// Parquet, SQLite or Excel files, folders or globs
+    /// Parquet, SQLite, MySQL dump or Excel files, folders or globs
     #[arg(value_name = "PATH")]
     pub(crate) inputs: Vec<String>,
 
