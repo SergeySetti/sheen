@@ -8,9 +8,8 @@ use std::rc::Rc;
 
 use anyhow::{Context, bail};
 use serde_json::json;
-use sheen_core::compress;
 use sheen_core::dialect::{self, Dialect};
-use sheen_core::encoding::{self, ScanOptions, TextEncoding, TextScan};
+use sheen_core::encoding::{self, ScanOptions, TextScan};
 use sheen_core::expand::Archives;
 use sheen_core::fmt::{bytes, thousands};
 use sheen_core::sniff::{self, FileKind, TextFormat};
@@ -563,28 +562,7 @@ fn mysql_input(
     if kind != FileKind::Text || !matches!(args.format, None | Some(Format::Mysql)) {
         return Ok(None);
     }
-    let (_, start) = compress::peek(path, 64 << 10)?;
-    let start = String::from_utf8_lossy(&start);
-    if args.format.is_none() && sniff::text_format(path, &start, false) != TextFormat::Mysql {
-        return Ok(None);
-    }
-    let forced = text::encoding(args.text.from.as_deref())?;
-    // Raw bytes of BLOB columns would mislead the detection, and most dumps say what they are.
-    let encoding = match forced {
-        None if start.contains("SET NAMES utf8") => TextEncoding::Utf8,
-        _ => {
-            let opts = ScanOptions {
-                forced,
-                ..Default::default()
-            };
-            encoding::scan(path, &opts)?.encoding
-        }
-    };
-    Ok(Some(TextInput {
-        path: path.to_path_buf(),
-        encoding,
-        skip_lines: 0,
-    }))
+    text::mysql_input(path, args.format.is_some(), args.text.from.as_deref())
 }
 
 /// Which dumps go where. No `-o`: `<dump>_parquet/<table>.parquet` next to each dump. `-o

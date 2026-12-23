@@ -19,6 +19,7 @@ use arrow::array::RecordBatch;
 use arrow::datatypes::SchemaRef;
 use crossbeam_channel::{RecvTimeoutError, bounded, unbounded};
 use memchr::{memchr, memchr_iter, memchr2, memmem};
+use serde::Serialize;
 use sheen_core::compress::{self, read_full};
 use sheen_core::decode::Decoder;
 use sheen_core::path::safe_file_name;
@@ -65,6 +66,28 @@ struct Column {
     bit: bool,
 }
 
+/// A column of a dump, as its `CREATE TABLE` declares it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MysqlColumn {
+    /// Column name.
+    pub name: String,
+    /// The type as written, e.g. `int(11) unsigned`. `None`: the dump has no `CREATE TABLE`.
+    pub declared_type: Option<String>,
+    /// Can it be NULL? `None`: not known.
+    pub nullable: Option<bool>,
+}
+
+/// A table of a dump.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MysqlTable {
+    /// Name; `database.name` in a second database.
+    pub name: String,
+    /// Rows in the dump.
+    pub rows: u64,
+    /// Columns in order; empty when the dump doesn't name them.
+    pub columns: Vec<MysqlColumn>,
+}
+
 /// A table with its final columns, as workers and the writer use it.
 #[derive(Debug)]
 struct TableDef {
@@ -82,6 +105,8 @@ struct Table {
     cols: Vec<Column>,
     /// The types come from `CREATE TABLE`.
     declared: bool,
+    /// What `CREATE TABLE` says, for `mysql_schema`.
+    declaration: Vec<MysqlColumn>,
     def: Option<Arc<TableDef>>,
     rows: u64,
     acc: Acc,
@@ -378,6 +403,7 @@ impl<'j> Splitter<'j> {
             wanted,
             cols: Vec::new(),
             declared: false,
+            declaration: Vec::new(),
             def: None,
             rows: 0,
             acc: Acc::default(),
@@ -387,7 +413,13 @@ impl<'j> Splitter<'j> {
         Ok(i)
     }
 
-    fn declare(&mut self, db: Option<String>, name: String, cols: Vec<Column>) -> Result<()> {
+    fn declare(
+        &mut self,
+        db: Option<String>,
+        name: String,
+        cols: Vec<(Column, MysqlColumn)>,
+    ) -> Result<()> {
+        let (cols, declaration): (Vec<_>, Vec<_>) = cols.into_iter().unzip();
         let i = self.table_index(db, name)?;
         let t = &mut self.tables[i];
         if t.declared && t.cols != cols {
@@ -401,6 +433,7 @@ impl<'j> Splitter<'j> {
         if t.def.is_none() && t.acc.runs.is_empty() {
             t.cols = cols;
             t.declared = true;
+            t.declaration = declaration;
         }
         Ok(())
     }
@@ -844,7 +877,9 @@ fn insert_header(s: &str, mut i: usize) -> Header {
 }
 
 /// Reads `TABLE [IF NOT EXISTS] name (columns and keys) options;`, after the word `CREATE`.
-fn create_table(s: &str, all_text: bool) -> Option<(Option<String>, String, Vec<Column>)> {
+type Created = (Option<String>, String, Vec<(Column, MysqlColumn)>);
+
+fn create_table(s: &str, all_text: bool) -> Option<Created> {
     let mut i = 0;
     loop {
         let (t, n) = token(s, i)?;
@@ -903,7 +938,7 @@ fn item_end(s: &str, mut i: usize) -> (usize, bool) {
 }
 
 /// A column definition; `None` for keys and constraints.
-fn column(def: &str, all_text: bool) -> Option<Column> {
+fn column(def: &str, all_text: bool) -> Option<(Column, MysqlColumn)> {
     let def = format!("{} ", def.trim());
     let (name, i) = token(&def, 0)?;
     const KEYS: [&str; 11] = [
@@ -924,7 +959,14 @@ fn column(def: &str, all_text: bool) -> Option<Column> {
     }
     let name = name.name()?;
     let (ty, i) = token(&def, i)?;
-    let ty = ty.name()?.to_ascii_uppercase();
+    let ty = ty.name()?;
+    let (declared_type, attributes) = declared_type(&ty, &def[i..]);
+    let declared = MysqlColumn {
+        name: name.clone(),
+        declared_type: Some(declared_type),
+        nullable: Some(!is_not_null(attributes)),
+    };
+    let ty = ty.to_ascii_uppercase();
     let rest = def[i..].trim_start();
     let args: Vec<u32> = rest
         .strip_prefix('(')
@@ -959,11 +1001,74 @@ fn column(def: &str, all_text: bool) -> Option<Column> {
         | "MULTIPOLYGON" | "GEOMETRYCOLLECTION" => ColType::Binary,
         _ => ColType::Utf8,
     };
-    Some(Column {
+    let column = Column {
         name,
         ty: t,
         bit: ty == "BIT",
-    })
+    };
+    Some((column, declared))
+}
+
+/// The whole type as written, e.g. `int(11) unsigned`, and the attributes after it. `rest` is
+/// what follows its first word.
+fn declared_type<'a>(first: &str, mut rest: &'a str) -> (String, &'a str) {
+    let mut ty = first.to_string();
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with('(') {
+            let mut end = 1;
+            loop {
+                let (e, last) = item_end(rest, end);
+                end = (e + 1).min(rest.len());
+                if last {
+                    break;
+                }
+            }
+            ty += &rest[..end];
+            rest = &rest[end..];
+            continue;
+        }
+        let n = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .count();
+        const PARTS: [&str; 5] = ["UNSIGNED", "SIGNED", "ZEROFILL", "PRECISION", "VARYING"];
+        if !PARTS.iter().any(|p| rest[..n].eq_ignore_ascii_case(p)) {
+            return (ty, rest);
+        }
+        ty.push(' ');
+        ty += &rest[..n];
+        rest = &rest[n..];
+    }
+}
+
+/// Do the attributes of a column say `NOT NULL` or `PRIMARY KEY`? Words in strings (`COMMENT
+/// 'not null'`) and in parentheses don't count.
+fn is_not_null(attributes: &str) -> bool {
+    let (mut plain, mut depth, mut quote, mut escaped) = (String::new(), 0, None, false);
+    for c in attributes.chars() {
+        match (quote, c) {
+            (Some(_), _) if escaped => escaped = false,
+            (Some(q), '\\') if q != '`' => escaped = true,
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"' | '`') => {
+                quote = Some(c);
+                plain.push(' ');
+            }
+            (None, '(') => depth += 1,
+            (None, ')') => {
+                depth -= 1;
+                plain.push(' ');
+            }
+            (None, _) if depth == 0 => plain.push(c.to_ascii_uppercase()),
+            (None, _) => {}
+        }
+    }
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    words
+        .windows(2)
+        .any(|w| w == ["NOT", "NULL"] || w == ["PRIMARY", "KEY"])
 }
 
 // ------------------------------------------------------------------------------- values
@@ -1651,6 +1756,37 @@ fn file_name(p: &Path) -> String {
 
 /// The tables of a dump with their row counts. Reads all of it.
 pub fn list_mysql_tables(input: &TextInput) -> Result<Vec<TableInfo>> {
+    scan(input, infos)
+}
+
+/// The tables of a dump with their row counts and declared columns. Reads all of it.
+pub fn mysql_schema(input: &TextInput) -> Result<Vec<MysqlTable>> {
+    scan(input, |sp| {
+        sp.tables
+            .iter()
+            .map(|t| MysqlTable {
+                name: t.label.clone(),
+                rows: t.rows,
+                columns: if t.declared {
+                    t.declaration.clone()
+                } else {
+                    // Named by an INSERT.
+                    t.cols
+                        .iter()
+                        .map(|c| MysqlColumn {
+                            name: c.name.clone(),
+                            declared_type: None,
+                            nullable: None,
+                        })
+                        .collect()
+                },
+            })
+            .collect()
+    })
+}
+
+/// Reads a whole dump without keeping its rows, then takes what `f` wants.
+fn scan<T>(input: &TextInput, f: impl FnOnce(&Splitter<'_>) -> T) -> Result<T> {
     let job = MysqlJob {
         inputs: vec![input.clone()],
         target: MysqlTarget::Folder(PathBuf::new()),
@@ -1660,7 +1796,7 @@ pub fn list_mysql_tables(input: &TextInput) -> Result<Vec<TableInfo>> {
     };
     let mut sp = Splitter::new(&job, &ConvertOptions::default(), true);
     read(&mut sp, &Arc::default(), |_| true)?;
-    Ok(infos(&sp))
+    Ok(f(&sp))
 }
 
 /// The tables that show up in `head`, the start of a dump, with their column counts (0: not
@@ -1777,6 +1913,37 @@ DELIMITER ;
 INSERT INTO other (k, v) VALUES (-5, 'a'), (6, 'b' COLLATE utf8_bin), (7, NOW());
 INSERT INTO `other` SELECT * FROM x;
 "#;
+
+    #[test]
+    fn declared_types() {
+        let show = |def: &str| {
+            let c = column(def, false).unwrap().1;
+            let nn = if c.nullable == Some(false) { " !" } else { "" };
+            format!("{}: {}{nn}", c.name, c.declared_type.unwrap())
+        };
+        assert_eq!(
+            show("`a` int(11) unsigned NOT NULL"),
+            "a: int(11) unsigned !"
+        );
+        assert_eq!(show("a INT PRIMARY KEY"), "a: INT !");
+        assert_eq!(show("`a` text"), "a: text");
+        assert_eq!(
+            show("`a` enum('x)','it''s, y') NOT NULL DEFAULT 'x)'"),
+            "a: enum('x)','it''s, y') !"
+        );
+        assert_eq!(
+            show("`a` decimal(10,2) DEFAULT NULL COMMENT 'it\\'s not null'"),
+            "a: decimal(10,2)"
+        );
+        assert_eq!(
+            show("a double precision AS (b is not null) VIRTUAL"),
+            "a: double precision"
+        );
+        assert_eq!(
+            show("a character varying(20) NOT  null"),
+            "a: character varying(20) !"
+        );
+    }
 
     #[test]
     fn reads_a_dump_however_it_is_cut() {
