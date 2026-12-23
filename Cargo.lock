@@ -2591,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "sheen-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "arrow",
@@ -2622,7 +2622,7 @@ dependencies = [
 
 [[package]]
 name = "sheen-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bzip2",
  "chardetng",
@@ -2646,7 +2646,7 @@ dependencies = [
 
 [[package]]
 name = "sheen-formats"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arrow",
  "bytes",
@@ -2664,7 +2664,7 @@ dependencies = [
 
 [[package]]
 name = "sheen-search"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aho-corasick",
  "arrow",
@@ -2679,7 +2679,7 @@ dependencies = [
 
 [[package]]
 name = "sheen-torrent"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sha1",
  "sha2",

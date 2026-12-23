@@ -4,7 +4,7 @@ members = ["crates/*"]
 default-members = ["crates/sheen-cli"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 # rusqlite 0.44 needs 1.89 (arrow / parquet 60 need 1.88); raise it together with them.
 rust-version = "1.89"
@@ -13,10 +13,10 @@ authors = ["Sergii Setti"]
 repository = "https://github.com/SergeySetti/sheen"
 
 [workspace.dependencies]
-sheen-core = { path = "crates/sheen-core", version = "0.2.0" }
-sheen-formats = { path = "crates/sheen-formats", version = "0.2.0" }
-sheen-search = { path = "crates/sheen-search", version = "0.2.0" }
-sheen-torrent = { path = "crates/sheen-torrent", version = "0.2.0" }
+sheen-core = { path = "crates/sheen-core", version = "0.2.1" }
+sheen-formats = { path = "crates/sheen-formats", version = "0.2.1" }
+sheen-search = { path = "crates/sheen-search", version = "0.2.1" }
+sheen-torrent = { path = "crates/sheen-torrent", version = "0.2.1" }
 
 anyhow = "1.0.100"
 clap = { version = "4.6", features = ["derive", "wrap_help"] }
