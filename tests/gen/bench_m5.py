@@ -29,7 +29,7 @@ from pathlib import Path
 
 import duckdb
 
-TARGET = "Syhra.Target@tqtc.ca"
+TARGET = "Some.Target@x1.test"
 
 
 def generate(d: Path, files: int, rows: int) -> None:
@@ -60,7 +60,7 @@ def generate(d: Path, files: int, rows: int) -> None:
                                   ELSE md5(i::varchar)[1:12] || '@gmail.com' END,
                     'type': 'personal'}},
                   {{'email': md5(i::varchar || 'w')[1:10] || '@' ||
-                             ['tqtc.ca','acme.com','ukr.net','mail.ru'][1 + i % 4],
+                             ['x1.test','acme.com','ukr.net','mail.ru'][1 + i % 4],
                     'type': 'professional'}}
                 ] END AS emails,
                 ['python','sales','excel','sql','teaching'][1 + i % 5:1 + i % 5 + 2] AS skills
@@ -129,7 +129,7 @@ def main() -> None:
 
     exact = "len(list_filter(emails, x -> lower(x['email']) = lower(?))) > 0"
     contains = "len(list_filter(emails, x -> contains(lower(x['email']), lower(?)))) > 0"
-    sub = "target@tqtc"
+    sub = "target@x1"
     cases = [
         ("exact, -i", TARGET, exact, ["--exact"]),
         ("substring, -i", sub, contains, []),
