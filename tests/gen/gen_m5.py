@@ -21,7 +21,7 @@ OUT = Path(__file__).resolve().parents[1] / "fixtures" / "m5"
 
 FIRST = ["Олена", "ОЛЕНА", "Ivan", "IVAN", "Maria", "Дмитро", "Наталія", "Jürgen", "Olena", "anna"]
 CITY = ["Київ", "Kyiv", "Львів", "Odesa", "Kharkiv", "Kyiv Oblast"]
-DOMAIN = ["gmail.com", "GMAIL.com", "ukr.net", "i.ua", "tqtc.ca"]
+DOMAIN = ["gmail.com", "GMAIL.com", "ukr.net", "i.ua", "x1.test"]
 KIND = ["personal", "professional", None]
 
 
