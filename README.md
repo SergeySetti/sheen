@@ -202,6 +202,8 @@ flowchart TB
 - Text formats share one pipeline: a reader cuts the input into blocks at record boundaries,
   workers parse them into Arrow batches, and one writer puts them out in order.
 - SQLite tables, MySQL dumps and Excel sheets have readers of their own and use the same writer.
+  SQLite columns mixing integers and reals use Float64 when every integer fits exactly.
+  If any integer would be rounded, the column is written as text to keep all its digits.
 - Schema handling: the schema is inferred from the first batch, and later batches are reconciled
   to it (columns widened, missing columns filled with nulls). `--all-text` skips inference.
 
