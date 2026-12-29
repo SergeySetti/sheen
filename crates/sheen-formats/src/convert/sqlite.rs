@@ -1,8 +1,9 @@
 //! SQLite tables (or a query) to Parquet, as the `sqlite_to_parquet.py` draft does it.
 //!
 //! SQLite is loosely typed: one column can hold integers, text and blobs side by side. So one
-//! pass first counts the storage classes each column really holds, and the Parquet type is
-//! the one that fits every value: only integers → Int64; integers and reals → Float64; only
+//! pass first checks the values each column really holds, and the Parquet type is the one
+//! that fits every value: only integers → Int64; integers and reals → Float64 if all the
+//! integers are exactly representable, otherwise Utf8 to preserve their digits; only
 //! blobs → Binary; any text or a mix → Utf8 (numbers as text, blobs that aren't UTF-8 as
 //! `\x<hex>`); only NULLs → by the declared type. `--all-text` skips the pass. Text that
 //! isn't valid UTF-8 gets U+FFFD. The database is opened read-only.
@@ -155,17 +156,46 @@ fn affinity(declared: &str) -> ColType {
     }
 }
 
-fn pick(int: i64, real: i64, text: i64, blob: i64, declared: Option<&str>) -> ColType {
-    if blob > 0 && int == 0 && real == 0 && text == 0 {
-        ColType::Binary
-    } else if text > 0 || blob > 0 {
-        ColType::Utf8
-    } else if real > 0 {
-        ColType::Float64
-    } else if int > 0 {
-        ColType::Int64
-    } else {
-        affinity(declared.unwrap_or(""))
+fn exact_float(i: i64) -> bool {
+    // Casting back to i64 would saturate 2^63 to i64::MAX and miss its rounding.
+    (i as f64) as i128 == i128::from(i)
+}
+
+#[derive(Clone, Default)]
+struct Seen {
+    integer: bool,
+    inexact_integer: bool,
+    real: bool,
+    text: bool,
+    blob: bool,
+}
+
+impl Seen {
+    fn observe(&mut self, value: ValueRef<'_>) {
+        match value {
+            ValueRef::Integer(i) => {
+                self.integer = true;
+                self.inexact_integer |= !exact_float(i);
+            }
+            ValueRef::Real(_) => self.real = true,
+            ValueRef::Text(_) => self.text = true,
+            ValueRef::Blob(_) => self.blob = true,
+            ValueRef::Null => {}
+        }
+    }
+
+    fn pick(&self, declared: Option<&str>) -> ColType {
+        if self.blob && !self.integer && !self.real && !self.text {
+            ColType::Binary
+        } else if self.text || self.blob || (self.real && self.inexact_integer) {
+            ColType::Utf8
+        } else if self.real {
+            ColType::Float64
+        } else if self.integer {
+            ColType::Int64
+        } else {
+            affinity(declared.unwrap_or(""))
+        }
     }
 }
 
@@ -176,35 +206,24 @@ fn scan(
     names: &[String],
     declared: &HashMap<String, String>,
 ) -> rusqlite::Result<(Vec<ColType>, u64)> {
-    let mut parts = Vec::new();
-    for c in names {
-        for class in ["integer", "real", "text", "blob"] {
-            parts.push(format!(
-                "count(CASE WHEN typeof({}) = '{class}' THEN 1 END)",
-                ident(c)
-            ));
+    // Inspect borrowed values without multiplying the result width by the number
+    // of storage classes: a valid wide table can exceed SQLite's column limit that way.
+    let mut st = con.prepare(&format!("SELECT * FROM ({sql})"))?;
+    let mut rows = st.query([])?;
+    let mut seen = vec![Seen::default(); names.len()];
+    let mut total = 0;
+    while let Some(row) = rows.next()? {
+        total += 1;
+        for (i, column) in seen.iter_mut().enumerate() {
+            column.observe(row.get_ref(i)?);
         }
     }
-    let q = if parts.is_empty() {
-        format!("SELECT count(*) FROM ({sql})")
-    } else {
-        format!("SELECT count(*), {} FROM ({sql})", parts.join(", "))
-    };
-    con.query_row(&q, [], |r| {
-        let total: i64 = r.get(0)?;
-        let mut types = Vec::with_capacity(names.len());
-        for (i, n) in names.iter().enumerate() {
-            let at = 1 + 4 * i;
-            types.push(pick(
-                r.get(at)?,
-                r.get(at + 1)?,
-                r.get(at + 2)?,
-                r.get(at + 3)?,
-                declared.get(n).map(String::as_str),
-            ));
-        }
-        Ok((types, total.max(0) as u64))
-    })
+    let types = seen
+        .iter()
+        .zip(names)
+        .map(|(column, name)| column.pick(declared.get(name).map(String::as_str)))
+        .collect();
+    Ok((types, total))
 }
 
 /// A real as Python's `str` shows it: `1.0`, `2.5`, `1e+20`.
@@ -239,7 +258,7 @@ fn cell<'a>(v: ValueRef<'a>, t: ColType) -> Option<Cell<'a>> {
     Some(match (v, t) {
         (ValueRef::Null, _) => Cell::Null,
         (ValueRef::Integer(i), ColType::Int64) => Cell::Int(i),
-        (ValueRef::Integer(i), ColType::Float64) => Cell::Float(i as f64),
+        (ValueRef::Integer(i), ColType::Float64) if exact_float(i) => Cell::Float(i as f64),
         (ValueRef::Integer(i), ColType::Utf8) => Cell::Str(Cow::Owned(i.to_string())),
         (ValueRef::Real(f), ColType::Float64) => Cell::Float(f),
         (ValueRef::Real(f), ColType::Utf8) => Cell::Str(Cow::Owned(real_text(f))),
@@ -465,15 +484,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fixed_float_schema_rejects_lossy_integers() {
+        for i in [i64::MAX, (1 << 53) + 1, -(1 << 53) - 1] {
+            assert!(cell(ValueRef::Integer(i), ColType::Float64).is_none());
+        }
+        for i in [i64::MIN, (1 << 53) + 2, -(1 << 53)] {
+            assert!(cell(ValueRef::Integer(i), ColType::Float64).is_some());
+        }
+    }
+
+    #[test]
     fn types_and_text() {
-        assert_eq!(pick(3, 0, 0, 0, None), ColType::Int64);
-        assert_eq!(pick(3, 1, 0, 0, None), ColType::Float64);
-        assert_eq!(pick(3, 0, 1, 0, None), ColType::Utf8);
-        assert_eq!(pick(0, 0, 0, 2, None), ColType::Binary);
-        assert_eq!(pick(0, 0, 0, 0, Some("varchar(10)")), ColType::Utf8);
-        assert_eq!(pick(0, 0, 0, 0, Some("BIGINT")), ColType::Int64);
-        assert_eq!(pick(0, 0, 0, 0, Some("DOUBLE")), ColType::Float64);
-        assert_eq!(pick(0, 0, 0, 0, Some("DATE")), ColType::Utf8);
+        use ValueRef::*;
+        let pick = |values: &[ValueRef<'_>], declared| {
+            let mut seen = Seen::default();
+            for &v in values {
+                seen.observe(v);
+            }
+            seen.pick(declared)
+        };
+        assert_eq!(pick(&[Integer(3)], None), ColType::Int64);
+        assert_eq!(pick(&[Integer(3), Real(0.5)], None), ColType::Float64);
+        assert_eq!(pick(&[Integer(3), Text(b"x")], None), ColType::Utf8);
+        assert_eq!(pick(&[Blob(b"x")], None), ColType::Binary);
+        assert_eq!(pick(&[Null], Some("varchar(10)")), ColType::Utf8);
+        assert_eq!(pick(&[Null], Some("BIGINT")), ColType::Int64);
+        assert_eq!(pick(&[Null], Some("DOUBLE")), ColType::Float64);
+        assert_eq!(pick(&[Null], Some("DATE")), ColType::Utf8);
         assert_eq!(real_text(1.0), "1.0");
         assert_eq!(real_text(2.5), "2.5");
         assert_eq!(real_text(1e20), "1e+20");

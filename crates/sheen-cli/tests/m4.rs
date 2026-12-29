@@ -225,6 +225,59 @@ fn json_rejects_and_extra() {
 }
 
 #[test]
+fn sqlite_mixed_numbers_keep_distinct_large_integers() {
+    let d = tempfile::tempdir().unwrap();
+    let db = d.path().join("samples.db");
+    let out = d.path().join("samples.parquet");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE samples (mixed NUMERIC, exact NUMERIC, pure INTEGER);
+             INSERT INTO samples VALUES
+               (9007199254740992, 9007199254740994, 9223372036854775807),
+               (9007199254740993, 0.5, NULL),
+               (0.5, NULL, NULL),
+               (NULL, NULL, NULL);",
+        )
+        .unwrap();
+    let sum = convert(&db, &["--table", "samples", "-o", s(&out)]);
+    assert_eq!(sum["schema"][0][1], "Utf8");
+    assert_eq!(sum["schema"][1][1], "Float64");
+    assert_eq!(sum["schema"][2][1], "Int64");
+    let (_, rows) = read_rows(&out);
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["mixed"], "9007199254740992");
+    assert_eq!(rows[1]["mixed"], "9007199254740993");
+    assert_eq!(rows[2]["mixed"], "0.5");
+    assert!(!rows[3].contains_key("mixed"));
+    assert_eq!(rows[0]["pure"], i64::MAX);
+}
+
+#[test]
+fn sqlite_wide_query_keeps_every_column() {
+    let d = tempfile::tempdir().unwrap();
+    let db = d.path().join("wide.db");
+    let out = d.path().join("wide.parquet");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch("CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (0)")
+        .unwrap();
+    let fields = (0..512)
+        .map(|i| format!("x + {i} AS band{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    convert(
+        &db,
+        &["-q", &format!("SELECT {fields} FROM t"), "-o", s(&out)],
+    );
+    let (names, rows) = read_rows(&out);
+    assert_eq!(names.len(), 512);
+    for (i, name) in names.iter().enumerate() {
+        assert_eq!(rows[0][name], i);
+    }
+}
+
+#[test]
 fn sqlite_tables_views_queries_and_listing() {
     let d = tempfile::tempdir().unwrap();
     let db = d.path().join("people.db");
